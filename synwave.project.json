@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "ecosystem": "SYNWAVE",
+  "name": "SYNWAVE-RF-ANALYZER",
+  "version": "0.0.1",
+  "role": "Measurements on a coupled sample",
+  "stack": "C++20, Python 3.11+",
+  "technologies": [
+    "Python",
+    "C++20",
+    "Measurements"
+  ],
+  "deployment_target": "Linux on the compute module",
+  "maturity": "scaffolding",
+  "evidence": "none",
+  "hardware_bound": false,
+  "family": "Signal chain",
+  "parent": "SYNWAVE-CORE",
+  "native_version": "0.0.1",
+  "build": "cmake -S . -B build && cmake --build build && ctest --test-dir build",
+  "notes": "Repository skeleton. RMS and peak of synthetic samples in Python and C++; tests. Nothing has run on SYNWAVE hardware."
+}

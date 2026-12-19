@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "synwave-analyzer"
+version = "0.0.1"
+description = "Level measurements on synthetic samples"
+requires-python = ">=3.11"
+license = "GPL-3.0-or-later"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["python"]
