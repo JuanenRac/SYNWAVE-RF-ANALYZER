@@ -13,6 +13,7 @@ All notable changes to this project are documented here.
 - The measurement model in C++ (`include/synwave/measure.hpp`): the same steps as `measure.py` (Hann window, FFT, level, frequency, harmonics, noise density and declared uncertainty), with its own synthetic generator and a portable noise source (splitmix64 and Box-Muller) that the Python side repeats, so one seed gives the same block in both languages (`PortableNoise` and `noise_source="portable"` in `synth.py`).
 - C++ tests of the model (`tests/test_measure.cpp`) and a measuring program (`tests/measure_cli.cpp`) that prints every figure for the cases in `tests/parity_cases.txt`.
 - Parity test (`tests/test_parity.py`): Python and C++ measure the same cases with a fixed seed and must agree within a tight tolerance, parameters included; it runs after the CMake build and fails, instead of skipping, when the C++ program is missing under CI.
+- C++ tests of the limits and failures of the model (`tests/test_measure_limits.cpp`): refused blocks (wrong length, values that are not finite, silent or too short blocks, block sizes that are not a power of two), the FFT, the Hann window and the unit conversions at their edges, known answers and statistics of the portable noise source, other sample rates, block sizes and full scale, the choice of harmonics, the case with no noise estimate, and properties that hold for any block (scale, polarity, coverage factor); more cases for the level calculation.
 
 ### Changed
 

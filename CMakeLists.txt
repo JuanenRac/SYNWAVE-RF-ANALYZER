@@ -23,6 +23,10 @@ add_executable(test_measure tests/test_measure.cpp)
 target_include_directories(test_measure PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 add_test(NAME test_measure COMMAND test_measure)
 
+add_executable(test_measure_limits tests/test_measure_limits.cpp)
+target_include_directories(test_measure_limits PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+add_test(NAME test_measure_limits COMMAND test_measure_limits)
+
 # Measures tests/parity_cases.txt; tests/test_parity.py compares its numbers with the Python model.
 add_executable(measure_cli tests/measure_cli.cpp)
 target_include_directories(measure_cli PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
