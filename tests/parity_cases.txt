@@ -1,0 +1,14 @@
+# The cases both languages measure: python/synwave_analyzer/measure.py and include/synwave/measure.hpp.
+# Columns: name frequency_hz level_dbfs noise_rms phase seed harmonics_dbc (comma list, or - for none).
+# The noise is the portable source (splitmix64 and Box-Muller), so the same seed gives the same block in both.
+clean_mid        20000.3   -10.0   0.0     0.0    1   -
+full_scale       1000.0      0.0   0.0     0.7    1   -
+weak_tone        20000.3   -90.0   0.0     0.1    1   -
+harmonics_clean  12345.6    -6.0   0.0     0.0    1   -40,-50,-60
+harmonics_noisy  12345.6    -6.0   3e-5    0.5    5   -40,-80
+noisy_quiet      20000.0   -20.0   1e-4    0.0    2   -
+noisy_loud       20000.0   -20.0   3e-2    0.0    2   -
+noise_and_hd     33333.0    -3.0   1e-3    1.1    7   -30,-45
+near_top         40000.0    -6.0   0.0     0.0    1   -
+beyond_top       60000.0    -6.0   0.0     0.0    1   -
+between_bins     15481.640625 -10.0   1e-3    2.0    11  -55
