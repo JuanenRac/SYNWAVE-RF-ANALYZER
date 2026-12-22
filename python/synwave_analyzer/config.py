@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, fields
 from pathlib import Path
 
@@ -72,6 +73,8 @@ def parse(raw: object) -> AnalyzerConfig:
         value = raw[name]
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ConfigError(f"{name} has to be a number")
+        if not math.isfinite(value):
+            raise ConfigError(f"{name} has to be a finite number")
         if kind in (int, "int"):
             if int(value) != value:
                 raise ConfigError(f"{name} has to be a whole number")
@@ -84,6 +87,6 @@ def parse(raw: object) -> AnalyzerConfig:
 def load(path: Path | str = DEFAULT_PATH) -> AnalyzerConfig:
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+    except (OSError, ValueError) as error:  # ValueError covers a malformed JSON text and bytes that are not UTF-8
         raise ConfigError(f"cannot read {path}: {error}") from error
     return parse(raw)

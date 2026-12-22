@@ -14,6 +14,11 @@ All notable changes to this project are documented here.
 - C++ tests of the model (`tests/test_measure.cpp`) and a measuring program (`tests/measure_cli.cpp`) that prints every figure for the cases in `tests/parity_cases.txt`.
 - Parity test (`tests/test_parity.py`): Python and C++ measure the same cases with a fixed seed and must agree within a tight tolerance, parameters included; it runs after the CMake build and fails, instead of skipping, when the C++ program is missing under CI.
 - C++ tests of the limits and failures of the model (`tests/test_measure_limits.cpp`): refused blocks (wrong length, values that are not finite, silent or too short blocks, block sizes that are not a power of two), the FFT, the Hann window and the unit conversions at their edges, known answers and statistics of the portable noise source, other sample rates, block sizes and full scale, the choice of harmonics, the case with no noise estimate, and properties that hold for any block (scale, polarity, coverage factor); more cases for the level calculation.
+- Python tests of the limits and failures of the configuration and the generator (`tests/test_config_limits.py`): every range at its edge, values that are not finite, files that cannot be read, tones near the bottom and the top of the spectrum, blocks of the wrong length or with a value that is not finite, and the edges of the portable noise source.
+
+### Fixed
+
+- The configuration loader now refuses a value that is not finite (NaN or infinity) with a `ConfigError` for every key; before, infinity passed the range checks and a NaN or infinity in a whole-number key raised a bare `ValueError` or `OverflowError`. A file that is not valid UTF-8 is now a `ConfigError` too.
 
 ### Changed
 
