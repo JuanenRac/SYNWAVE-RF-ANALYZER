@@ -1,0 +1,15 @@
+{
+  "sample_rate_hz": 192000.0,
+  "block_size": 4096,
+  "full_scale_amplitude": 1.0,
+  "main_lobe_half_width_bins": 3,
+  "harmonics_count": 5,
+  "harmonic_search_bins": 2,
+  "harmonic_edge_margin_bins": 4,
+  "noise_exclusion_bins": 6,
+  "noise_min_bins": 16,
+  "level_systematic_db": 0.05,
+  "frequency_systematic_bins": 0.02,
+  "reference_clock_ppm": 1.0,
+  "coverage_factor": 2.0
+}
