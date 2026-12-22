@@ -107,10 +107,12 @@ int main() {
 
     // Noise density follows the noise that was put in; more noise declares more uncertainty.
     for (const double sigma : {1e-4, 1e-3, 1e-2}) {
-        const auto result = measure(synthesize(config, 12345.6, -6.0, {}, sigma, 0.0, 11), config);
-        CHECK(result.noise_density_dbfs_per_hz.has_value());
-        const double expected = 10.0 * std::log10(2.0 * sigma * sigma / config.sample_rate_hz / 0.5);
-        CHECK(near(*result.noise_density_dbfs_per_hz, expected, 0.5));
+        for (int seed = 1; seed <= 8; ++seed) {
+            const auto result = measure(synthesize(config, 12345.6, -6.0, {}, sigma, 0.0, static_cast<std::uint64_t>(seed)), config);
+            CHECK(result.noise_density_dbfs_per_hz.has_value());
+            const double expected = 10.0 * std::log10(2.0 * sigma * sigma / config.sample_rate_hz / 0.5);
+            CHECK(near(*result.noise_density_dbfs_per_hz, expected, 0.6));
+        }
     }
     {
         const auto quiet = measure(synthesize(config, 20000.0, -20.0, {}, 1e-4, 0.0, 2), config);
