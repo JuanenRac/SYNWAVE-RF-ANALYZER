@@ -12,3 +12,6 @@ dependencies = []
 
 [tool.setuptools.packages.find]
 where = ["python"]
+
+[tool.setuptools.package-data]
+synwave_analyzer = ["analyzer.json"]
