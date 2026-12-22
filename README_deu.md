@@ -62,7 +62,7 @@ Ergebnisse gehen mit ihrer Güte an den Server. Messen erteilt nie eine Sendefre
 
 ## 🔧 Was heute vorhanden ist
 
-Effektiv- und Spitzenwert synthetischer Abtastwerte in Python und C++, mit Tests.
+Ein Messmodell für synthetische Abtastwerte, in Python und C++ mit denselben Schritten: Spektrum mit Hann-Fenster, Pegel, Frequenz, Oberwellen mit Gesamtverzerrung und Rauschdichte, jeder Wert mit seiner angegebenen Unsicherheit. Ein Seed-basierter synthetischer Generator und eine portable Rauschquelle sorgen dafür, dass ein Seed in beiden Sprachen denselben Block liefert; ein Paritätstest prüft die Übereinstimmung. Die Parameter stehen in einer Konfigurationsdatei. Mit Tests.
 
 ## 📊 Projektstatus
 

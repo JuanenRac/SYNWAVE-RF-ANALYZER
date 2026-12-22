@@ -62,7 +62,7 @@ Los resultados llegan al servidor con su calidad. Medir nunca concede permiso pa
 
 ## 🔧 Qué hay hoy
 
-Nivel eficaz y de pico de muestras sintéticas, en Python y en C++, con pruebas.
+Un modelo de medida sobre muestras sintéticas, en Python y en C++ con los mismos pasos: espectro con ventana de Hann, nivel, frecuencia, armónicos con distorsión total y densidad de ruido, cada cifra con su incertidumbre declarada. Un generador sintético con semilla y una fuente de ruido portable hacen que una semilla dé el mismo bloque en los dos lenguajes, y una prueba de paridad comprueba que coinciden. Los parámetros están en un fichero de configuración. Con pruebas.
 
 ## 📊 Estado del proyecto
 
