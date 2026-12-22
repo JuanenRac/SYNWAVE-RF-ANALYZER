@@ -62,7 +62,7 @@ Results travel to the server with their quality. Measuring never grants permissi
 
 ## 🔧 What is here today
 
-RMS and peak level of synthetic samples, in Python and in C++, with tests.
+A measurement model on synthetic samples, in Python and in C++ with the same steps: spectrum with a Hann window, level, frequency, harmonics with total distortion and noise density, each figure with its declared uncertainty. A seeded synthetic generator and a portable noise source make one seed give the same block in both languages, and a parity test checks that they agree. Parameters live in a configuration file. Tests included.
 
 ## 📊 Project status
 

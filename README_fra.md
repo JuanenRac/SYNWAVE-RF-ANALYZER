@@ -62,7 +62,7 @@ Les résultats parviennent au serveur avec leur qualité. Mesurer n'autorise jam
 
 ## 🔧 Ce qui existe aujourd'hui
 
-Niveaux efficace et crête d'échantillons synthétiques, en Python et en C++, avec des tests.
+Un modèle de mesure sur des échantillons synthétiques, en Python et en C++ avec les mêmes étapes : spectre avec fenêtre de Hann, niveau, fréquence, harmoniques avec distorsion totale et densité de bruit, chaque valeur avec son incertitude déclarée. Un générateur synthétique à graine et une source de bruit portable font qu'une graine donne le même bloc dans les deux langages, et un test de parité vérifie qu'ils concordent. Les paramètres sont dans un fichier de configuration. Avec des tests.
 
 ## 📊 État du projet
 
