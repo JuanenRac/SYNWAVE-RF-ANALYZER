@@ -6,6 +6,7 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- Manual package build (`package-build.yml`, started by hand): the Python wheel and source archive of the analyzer, with `SHA256SUMS` and a build-provenance attestation. The files are not signed and no release is published by it.
 - Measurement model on synthetic samples (`measure.py`): spectrum with a Hann window, level against full scale, frequency by interpolation, harmonics in dBc with total distortion, noise density, and the uncertainty declared for each figure (systematic terms from the file plus the noise seen in the block, with a coverage factor).
 - Seeded synthetic generator (`synth.py`): one tone with harmonics and white noise.
 - Parameters in a configuration file (`analyzer.json`, validated by `config.py`): sample rate, block size, full scale, harmonic and noise bins, systematic uncertainty terms, reference clock and coverage factor.
