@@ -62,14 +62,14 @@ I risultati arrivano al server con la loro qualità. La misura non concede mai i
 
 ## 🔧 Cosa c'è oggi
 
-Un modello di misura su campioni sintetici, in Python e in C++ con gli stessi passi: spettro con finestra di Hann, livello, frequenza, armoniche con distorsione totale e densità di rumore, ogni valore con la sua incertezza dichiarata. Un generatore sintetico con seme e una sorgente di rumore portabile fanno sì che un seme dia lo stesso blocco nei due linguaggi, e un test di parità verifica che coincidano. I parametri sono in un file di configurazione. Con test.
+Un modello di misura su campioni sintetici, in Python e in C++ con gli stessi passi: spettro con finestra di Hann, livello, frequenza, armoniche con distorsione totale e densità di rumore, ogni valore con la sua incertezza dichiarata. Un generatore sintetico con seme e una sorgente di rumore portabile fanno sì che un seme dia lo stesso blocco nei due linguaggi, e un test di parità verifica che coincidano. I parametri sono in un file di configurazione. Con test. In Python demodula anche l'FM e misura il segnale composito su campioni sintetici.
 
 ## 📊 Stato del progetto
 
 | Voce | Stato |
 |---|---|
 | Scheletro, test e CI | 🟡 |
-| Funzioni | 💡 |
+| Funzioni | 🟡 |
 | Validazione su hardware reale | 🔴 |
 
 🟡 avviato, 💡 previsto, 🔴 non fatto.
