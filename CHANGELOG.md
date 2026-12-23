@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- README (eight languages): the quick facts give the number of automated tests. The list of repositories includes SYNWAVE-IOS.
+
 ### Changed
 
 - README (eight languages) brought up to date from the shared sources: what is here today and the features row of the status table now say what is in the repository.
