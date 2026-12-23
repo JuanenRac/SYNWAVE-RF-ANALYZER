@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- FM demodulation and composite figures on synthetic complex samples (`fm.py`, Python only): carrier offset, peak deviation and over-deviation flag, 19 kHz pilot, energy of the stereo subcarrier and of the RDS band, and MPX power against a 19 kHz tone, marked incomplete under 60 s. No uncertainty is declared for these yet. See `docs/FM_MEASUREMENTS.md`.
+
 ## [0.0.2] - First release
 
 ### Added
