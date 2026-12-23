@@ -62,14 +62,14 @@ Os resultados chegam ao servidor com a respetiva qualidade. Medir nunca dá perm
 
 ## 🔧 O que existe hoje
 
-Um modelo de medição sobre amostras sintéticas, em Python e em C++ com os mesmos passos: espectro com janela de Hann, nível, frequência, harmónicos com distorção total e densidade de ruído, cada valor com a sua incerteza declarada. Um gerador sintético com semente e uma fonte de ruído portátil fazem com que uma semente dê o mesmo bloco nas duas linguagens, e um teste de paridade verifica que coincidem. Os parâmetros estão num ficheiro de configuração. Com testes.
+Um modelo de medição sobre amostras sintéticas, em Python e em C++ com os mesmos passos: espectro com janela de Hann, nível, frequência, harmónicos com distorção total e densidade de ruído, cada valor com a sua incerteza declarada. Um gerador sintético com semente e uma fonte de ruído portátil fazem com que uma semente dê o mesmo bloco nas duas linguagens, e um teste de paridade verifica que coincidem. Os parâmetros estão num ficheiro de configuração. Com testes. Em Python também desmodula FM e mede o sinal composto em amostras sintéticas.
 
 ## 📊 Estado do projeto
 
 | Item | Estado |
 |---|---|
 | Esqueleto, testes e CI | 🟡 |
-| Funcionalidades | 💡 |
+| Funcionalidades | 🟡 |
 | Validação em hardware real | 🔴 |
 
 🟡 iniciado, 💡 previsto, 🔴 por fazer.
