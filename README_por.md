@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnologia | C++20, Python 3.11+ |
 | Destino | Linux no módulo de computação |
 | Licença | GPL-3.0-or-later |
-| Testes | 133 (`ctest`, `unittest`) |
+| Testes | 150 (`ctest`, `unittest`) |
 
 ## 📡 O que é
 
@@ -63,7 +63,7 @@ Os resultados chegam ao servidor com a respetiva qualidade. Medir nunca dá perm
 
 ## 🔧 O que existe hoje
 
-Um modelo de medição sobre amostras sintéticas, em Python e em C++ com os mesmos passos: espectro com janela de Hann, nível, frequência, harmónicos com distorção total e densidade de ruído, cada valor com a sua incerteza declarada. Um gerador sintético com semente e uma fonte de ruído portátil fazem com que uma semente dê o mesmo bloco nas duas linguagens, e um teste de paridade verifica que coincidem. Os parâmetros estão num ficheiro de configuração. Com testes. Em Python também desmodula FM e mede o sinal composto em amostras sintéticas. Escreve também multiplexes DAB em ficheiros IQ (nada é emitido) e mede-os: sincronização, ocupação, máscara de espetro, MER e o FIC. As medições usam NumPy.
+Um modelo de medição sobre amostras sintéticas, em Python e em C++ com os mesmos passos: espectro com janela de Hann, nível, frequência, harmónicos com distorção total e densidade de ruído, cada valor com a sua incerteza declarada. Um gerador sintético com semente e uma fonte de ruído portátil fazem com que uma semente dê o mesmo bloco nas duas linguagens, e um teste de paridade verifica que coincidem. Os parâmetros estão num ficheiro de configuração. Com testes. Em Python também desmodula FM e mede o sinal composto em amostras sintéticas. Escreve também multiplexes DAB em ficheiros IQ (nada é emitido) e mede-os: sincronização, ocupação, máscara de espetro, MER e o FIC. Um desmodulador em C++ converte uma gravação DAB novamente em ETI(NI), experimentado apenas com ficheiros sintéticos. As medições usam NumPy. O analisador lista também os sinais que se destacam do ruído com uma relação sinal/ruído estimada, mantém traços de máximos e de média, dá a resposta ao impulso e a constelação DAB, varre uma banda mais larga do que o recetor vê de uma vez e grava registos CSV; experimentado apenas com sinais sintéticos, com níveis relativos e não calibrados.
 
 ## 📊 Estado do projeto
 
