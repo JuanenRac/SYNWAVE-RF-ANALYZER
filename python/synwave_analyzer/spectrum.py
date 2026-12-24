@@ -87,6 +87,9 @@ class Channel:
     occupied_bandwidth_hz: float
     #: Median bin of the whole spectrum: an estimate of the floor, not a noise measurement.
     floor_dbfs_per_bin: float
+    #: Power of the channel over the floor found outside it. An estimate: None when the channel does not stand out, or when
+    #: the channel leaves too little of the recording outside to read a floor.
+    snr_estimate_db: float | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -110,7 +113,14 @@ def channel(spectrum: Spectrum, offset_hz: float, width_hz: float) -> Channel:
                 break
         edges.append(f)
     ordered = sorted(spectrum.power)
+    outside = sorted(p for f, p in bins if not low <= f <= high)
+    snr = None
+    if len(outside) >= 16:
+        noise = outside[len(outside) // 2] * len(inside)
+        if noise > 0 and total - noise > 0.1 * noise:
+            snr = db((total - noise) / noise)
     return Channel(
+        snr_estimate_db=snr,
         power_dbfs=db(total / spectrum.enbw_bins),
         peak_offset_hz=peak_hz - offset_hz,
         peak_dbfs=db(peak),

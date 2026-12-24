@@ -8,6 +8,18 @@ All notable changes to this project are documented here.
 
 - Bench of the demodulator (`iq2eti.yml`, `tests/chain/`): multiplexes of ODR-DabMux modulated by ODR-DabMod and by the model of SYNWAVE-FPGA, with seeded noise, frequency and clock error, echoes and an interfering carrier, compared byte by byte; dab2eti and eti-cmdline are run on the same recordings.
 
+### Added
+
+- List of the signals that stand out of the floor (`signals` in `/api/v1/analyzer`), with width, power, estimated signal to noise ratio, broadcast band and DAB block. Two optional settings, `detect_threshold_db` and `detect_min_width_hz`.
+- Estimated signal to noise ratio of the channel (`channel.snr_estimate_db`).
+- Max hold and average traces in `/api/v1/analyzer/spectrum` since the tuning last changed.
+- DAB: signal to noise ratio from the null symbol, channel impulse response and constellation points.
+- `sweep` command: a band wider than the receiver sees at once, to a CSV file, with the signals found.
+- `serve --log`: one CSV line for each measured block or failure, for long periods.
+- `serve --synthetic` gives a simulated DAB multiplex when the frequency is in band III. `docs/RECEIVER.md` says how to connect the analyzer to SYNWAVE-SERVER.
+
+All of it is tried on synthetic signals only; levels stay relative and uncalibrated.
+
 - The Python measurements use NumPy (new dependency, `numpy>=1.26`, BSD-3-Clause, `docs/THIRD_PARTY.md`): Fourier transforms, filters, FM demodulation, pilot, RDS mixing, spectrum and the DAB synchronisation, demodulation and MER. Same results, checked against the plain Python they replace and against whole reports written by it. On a desktop computer an FM block is measured about 4 times faster and a DAB one about 8 times; not timed on the compute module, and nothing has been tried on real hardware.
 
 ### Changed

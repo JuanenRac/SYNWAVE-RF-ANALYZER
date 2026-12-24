@@ -8,7 +8,8 @@
     python -m synwave_analyzer synth out.cu8
     python -m synwave_analyzer capture out.cu8 --frequency 98.0e6
     python -m synwave_analyzer measure out.cu8
-    python -m synwave_analyzer serve --rtl | --file out.cu8 | --synthetic
+    python -m synwave_analyzer serve --rtl | --file out.cu8 | --synthetic [--log history.csv]
+    python -m synwave_analyzer sweep band.csv --start 87.5e6 --stop 108e6 --rtl | --synthetic
     python -m synwave_analyzer dab-synth dab.cu8 [--eti multiplex.eti]   # a DAB file, nothing is transmitted
 """
 from __future__ import annotations
@@ -17,9 +18,11 @@ import argparse
 import json
 import sys
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 from . import iq, receiver
+from . import sweep as sweeping
 from .config import ConfigError
 from .dab import eti, modulator, pattern, tables
 from .measure import MeasureError
@@ -91,11 +94,20 @@ def parser() -> argparse.ArgumentParser:
     dab.add_argument("--snr", type=float, help="add simulated noise, in dB within the multiplex")
     dab.add_argument("--offset-hz", type=float, default=0.0, help="add a simulated frequency error")
     dab.add_argument("--delay", type=int, default=0, help="start the recording this many samples late")
+    band = commands.add_parser("sweep", help="measure a band wider than the receiver sees at once")
+    band.add_argument("out", help="CSV file to write")
+    band.add_argument("--start", type=float, required=True, help="first frequency, in hertz")
+    band.add_argument("--stop", type=float, required=True, help="last frequency, in hertz")
+    band.add_argument("--seconds", type=float, default=0.1, help="time on each tuning")
+    how = band.add_mutually_exclusive_group(required=True)
+    how.add_argument("--rtl", action="store_true", help="receive with an RTL-SDR")
+    how.add_argument("--synthetic", action="store_true", help="SYNTHETIC signal at --frequency, marked as simulated")
     serve = commands.add_parser("serve", help="answer the results over HTTP")
     source = serve.add_mutually_exclusive_group(required=True)
     source.add_argument("--rtl", action="store_true", help="receive with an RTL-SDR")
     source.add_argument("--file", help="play a recording over and over")
     source.add_argument("--synthetic", action="store_true", help="SYNTHETIC signal, marked as simulated")
+    serve.add_argument("--log", help="CSV file that gets one line for each measured block")
     return top
 
 
@@ -119,9 +131,23 @@ def main(argv: list[str] | None = None) -> int:
             block = iq.read_file(args.file, config.sample_rate_hz, config.block_samples)
             result = Analyzer(config, lambda: block).process(block)
             result.pop("spectrum")
+            result["dab"].pop("constellation", None)
+            result["dab"].pop("impulse_response", None)
             result["fm"].pop("mpx_spectrum", None)
             result["fm"].get("telemetry", {}).get("mpx", {}).pop("spectrum", None)
             print(json.dumps({"level_unit": "dBFS", "calibrated": False, **result}, indent=2))
+        elif args.command == "sweep":
+            if args.rtl:
+                def tuned(settings: receiver.ReceiverConfig, center: float) -> iq.IqBlock:
+                    return receiver.capture(replace(settings, frequency_hz=round(center)))
+            else:
+                # The station stays at its frequency; the sweep tunes around it.
+                def tuned(settings: receiver.ReceiverConfig, center: float) -> iq.IqBlock:
+                    return synthetic_block(replace(settings, frequency_hz=config.frequency_hz), center_hz=center)
+            found = sweeping.sweep(config, args.start, args.stop, tuned)
+            Path(args.out).write_text(found.csv(), encoding="utf-8")
+            print(json.dumps({"level_unit": "dBFS", "calibrated": False, "simulated": found.simulated, "tunings": found.tunings,
+                              "clipped_fraction": found.clipped_fraction, "signals": found.signals(config)}, indent=2))
         else:
             if args.rtl:
                 read = lambda: receiver.capture(config)  # noqa: E731
@@ -131,6 +157,7 @@ def main(argv: list[str] | None = None) -> int:
                 block = synthetic_block(config)
                 read = lambda: block  # noqa: E731
             analyzer = Analyzer(config, read)
+            analyzer.log = args.log
             server = make_server(analyzer)
             stop = threading.Event()
             threading.Thread(target=analyzer.run, args=(stop,), daemon=True).start()
