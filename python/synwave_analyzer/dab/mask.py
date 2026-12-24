@@ -32,7 +32,17 @@ def limit_db(points: tuple[tuple[float, float], ...], offset_hz: float) -> float
     return points[-1][1]
 
 
-def mask_report(spectrum: Spectrum, center_offset_hz: float) -> dict:
+#: Most points of the curve given for drawing; each is the strongest 4 kHz of its stretch.
+TRACE_POINTS = 301
+
+
+def trace(bands: list[tuple[float, float]], points: int = TRACE_POINTS) -> dict:
+    step = max(1, -(-len(bands) // points))
+    picked = [max(bands[at:at + step], key=lambda band: band[1]) for at in range(0, len(bands), step)]
+    return {"offset_hz": [round(f) for f, _ in picked], "level_db": [round(max(level, -200.0), 2) for _, level in picked]}
+
+
+def mask_report(spectrum: Spectrum, center_offset_hz: float, with_trace: bool = True) -> dict:
     """Margin (limit minus level, negative when the mask is exceeded) against both masks of the recording's own band.
 
     `center_offset_hz` is where the centre of the multiplex falls, from the tuned frequency.
@@ -49,7 +59,10 @@ def mask_report(spectrum: Spectrum, center_offset_hz: float) -> dict:
         centre = (part[0][0] + part[-1][0]) / 2.0
         bands.append((centre, db(sum(p for _, p in part) / total)))
     out: dict = {"status": "ok", "measurement_band_hz": width * spectrum.bin_hz,
-                 "checked_up_to_offset_hz": max((abs(f) for f, _ in bands), default=0.0), "masks": {}}
+                 "checked_up_to_offset_hz": max((abs(f) for f, _ in bands), default=0.0), "masks": {},
+                "limits": {name: [list(point) for point in points] for name, points in MASKS.items()}}
+    if with_trace:
+        out["trace"] = trace(bands)
     for name, points in MASKS.items():
         judged = [(limit_db(points, f) - level, f, level) for f, level in bands if limit_db(points, f) is not None]
         if not judged:

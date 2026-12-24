@@ -149,9 +149,14 @@ def fm_mask_report(samples: Sequence[complex], sample_rate_hz: float, offset_hz:
     verdicts = [zone["passed"] for zone in zones]
     passed = False if False in verdicts else True if verdicts[0] and verdicts[1] else None
     margins = [zone["worst_margin_db"] for zone in zones if zone["worst_margin_db"] is not None]
+    # The curve for drawing: the strongest level of each stretch, against the unmodulated carrier.
+    step = max(1, -(-len(offsets) // 301))
+    drawn = [at + int(np.argmax(level_db[at:at + step])) for at in range(0, len(offsets), step)]
     return {
         "status": "ok",
         "mask": "fcc_73_317",
+        "limits": [[low, None if math.isinf(high) else high, limit] for _, low, high, limit in FM_MASK],
+        "trace": {"offset_hz": [round(float(offsets[at])) for at in drawn], "level_db": [round(float(level_db[at]), 2) for at in drawn]},
         "passed": passed,
         "worst_margin_db": min(margins, default=None),
         "floor_db": round(floor, 1),

@@ -5,7 +5,8 @@
 # =============================================================================
 """Acquire blocks, keep the last results and answer them over HTTP. Reception only.
 
-A client can change where the receiver listens (frequency, width, gain) with `POST .../tuning`, set the markers with
+A client can switch parts of the report (and, on the synthetic signal only, put simulated faults in it) with
+`POST .../options`, change where the receiver listens (frequency, width, gain) with `POST .../tuning`, set the markers with
 `POST .../markers` and ask for a sweep of a wide band with `POST .../sweep`; all of it is reception, nothing here can transmit.
 
 Clients (SYNWAVE-SERVER is the intended one) get JSON. A value that was not measured is null, never zero; when a capture
@@ -31,6 +32,7 @@ import numpy as np
 from . import __version__, bands, logbook
 from . import sweep as sweeping
 from .config import ConfigError
+from .dab.receiver import FEATURES as DAB_FEATURES
 from .dab.receiver import analyse as dab_report
 from .fm import MpxPowerWindow
 from .fm_report import BAND_HZ, fm_report
@@ -38,6 +40,7 @@ from .iq import IqBlock
 from .measure import MeasureError
 from .rds import RdsData
 from .receiver import ReceiverConfig
+from .scene import FAULTS, Scene
 from .signals import detect
 from .spectrum import channel, db, power_spectrum
 from .survey import MAX_MARKERS, SignalTracker, SpectrumHistory, marker_levels, reduced
@@ -51,6 +54,8 @@ Source = Callable[[], IqBlock]
 Tuner = Callable[[ReceiverConfig], Source]
 #: The widths (sample rates of the receiver) a client may ask for.
 TUNING_SPANS_HZ = (1_024_000, 1_536_000, 2_048_000, 2_400_000)
+#: Parts of a report that a client may switch on and off.
+FEATURES = (*DAB_FEATURES, "fm_mask")
 #: The same for the other receivers.
 DEVICE_SPANS_HZ = {
     "hackrf": (2_048_000, 2_400_000, 4_096_000, 8_000_000),
@@ -98,6 +103,10 @@ def retuned(config: ReceiverConfig, changes: object) -> ReceiverConfig:
     dab = in_dab_band(values.get("frequency_hz", config.frequency_hz))
     width, offset = config.channel_width_hz, config.tune_offset_hz
     if dab != in_dab_band(config.frequency_hz):
+        # DAB needs 2.048 MS/s; back in FM the narrower width is enough.
+        usual = 2_048_000 if dab else 1_024_000
+        if "sample_rate_hz" not in values and usual in spans:
+            rate = values["sample_rate_hz"] = usual
         width = float(DAB_CHANNEL_HZ if dab else FM_CHANNEL_HZ)
         offset = 0 if dab else FM_TUNE_OFFSET_HZ
     width = min(width, float(rate))
@@ -110,8 +119,11 @@ class Analyzer:
     """The results of the latest block of a source."""
 
     def __init__(self, config: ReceiverConfig, source: Source, clock: Callable[[], float] = time.time,
-                 tuner: Tuner | None = None, sweeper: SweepCapture | None = None) -> None:
+                 tuner: Tuner | None = None, sweeper: SweepCapture | None = None, scene: Scene | None = None) -> None:
         self.config = config
+        #: The synthetic signal, when that is what is measured: the only one that takes simulated faults.
+        self.scene = scene
+        self.features = {name: getattr(config, name) for name in FEATURES}
         self.source = source
         self.tuner = tuner
         #: Settings asked for and not yet taken by the acquisition thread.
@@ -160,13 +172,14 @@ class Analyzer:
         if not BAND_HZ[0] <= config.frequency_hz <= BAND_HZ[1]:
             fm = {"status": "not_an_fm_frequency"}
         else:
-            fm = fm_report(block.samples, block.sample_rate_hz, offset, block.simulated, self.station, config.audio_deemphasis_us)
+            fm = fm_report(block.samples, block.sample_rate_hz, offset, block.simulated, self.station, config.audio_deemphasis_us,
+                           self.features["fm_mask"])
         if fm["status"] == "no_carrier":
             self.station, self.mpx_power = RdsData(), MpxPowerWindow()
         elif fm["status"] == "ok":
             fm["bs412"] = self.mpx_power.add(fm["duration_s"], fm["mpx_power_dbr"])
         if DAB_BAND_HZ[0] <= config.frequency_hz <= DAB_BAND_HZ[1]:
-            dab = {"simulated": block.simulated, **dab_report(block.samples, block.sample_rate_hz, offset)}
+            dab = {"simulated": block.simulated, **dab_report(block.samples, block.sample_rate_hz, offset, features=self.features)}
         else:
             dab = {"status": "not_a_dab_frequency"}
         self.last_power = spectrum.power
@@ -325,6 +338,37 @@ class Analyzer:
         self.wake.set()
         return answer
 
+    def _options(self) -> dict:
+        available = self.scene is not None and self.config.simulation_faults
+        return {"features": dict(self.features),
+                "simulation": {"available": available, "fault": self.scene.fault if self.scene else None,
+                               "faults": list(FAULTS) if available else []}}
+
+    def set_options(self, body: object) -> dict:
+        """Switch parts of the report, or put a SIMULATED fault in the synthetic signal."""
+        if not isinstance(body, dict) or not body or set(body) - {"features", "simulation_fault"}:
+            raise ConfigError("features and simulation_fault, and nothing else")
+        features = body.get("features", {})
+        if not isinstance(features, dict) or set(features) - set(FEATURES) or not all(isinstance(v, bool) for v in features.values()):
+            raise ConfigError(f"features holds true or false for some of {', '.join(FEATURES)}")
+        fault = body.get("simulation_fault")
+        if "simulation_fault" in body:
+            if self.scene is None or not self.config.simulation_faults:
+                raise NotTunable("there is no synthetic signal to put a fault in")
+            if fault not in FAULTS:
+                raise ConfigError(f"simulation_fault is one of {', '.join(FAULTS)}")
+        with self.lock:
+            self.features.update(features)
+            if fault is not None and fault != self.scene.fault:
+                self.scene.fault = fault
+                # The signal is made again, and what was measured belongs to the old one.
+                self.pending = self.pending or self.config
+                self.latest, self.error = None, None
+                self.rows.clear()
+            answer = self._options()
+        self.wake.set()
+        return answer
+
     def _take_tuning(self) -> None:
         with self.lock:
             config, self.pending = self.pending, None
@@ -387,7 +431,8 @@ class Analyzer:
                 return {"status": "ok", "name": "synwave-rf-analyzer", "version": __version__}
             if path == API:
                 extra = ("center_hz", "frequency_hz", "sample_rate_hz", "clipped_fraction", "overload", "channel", "signals")
-                return {**head, "receive_only": True, "tuning": self._tuning(), "markers": self._markers(latest),
+                return {**head, "receive_only": True, "tuning": self._tuning(), "options": self._options(),
+                        "markers": self._markers(latest),
                         **{k: None if latest is None else latest[k] for k in extra}}
             if path == API + "/spectrum":
                 data = None
@@ -461,7 +506,8 @@ def make_server(analyzer: Analyzer) -> ThreadingHTTPServer:
             elif not is_loopback(self.headers.get("Host", "").rsplit(":", 1)[0].strip("[]")):
                 self.reply(403, {"error": "forbidden"})
                 return
-            action = {API + "/tuning": "tuning", API + "/markers": "markers", API + "/sweep": "sweep"}.get(self.path)
+            action = {API + "/tuning": "tuning", API + "/markers": "markers", API + "/sweep": "sweep",
+                      API + "/options": "options"}.get(self.path)
             if action is None:
                 self.reply(404, {"error": "not_found"})
                 return
@@ -477,6 +523,8 @@ def make_server(analyzer: Analyzer) -> ThreadingHTTPServer:
                 asked = json.loads(self.rfile.read(int(length)))
                 if action == "tuning":
                     done = {"tuning": analyzer.retune(asked)}
+                elif action == "options":
+                    done = {"options": analyzer.set_options(asked)}
                 elif action == "markers":
                     done = {"markers_hz": analyzer.set_markers(asked)}
                 else:

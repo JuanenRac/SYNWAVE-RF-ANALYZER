@@ -17,11 +17,31 @@ python -m synwave_analyzer history spectrum/                  # which signals it
 
 Run them from `python/` with NumPy installed, or after `pip install .`, which installs it.
 
-`serve --synthetic` gives an FM station; with `--config synwave_analyzer/dab_receiver.json` (a frequency in band III) it gives a DAB multiplex with a test pattern. Both are marked as simulated.
+`serve --synthetic` gives a simulated FM station (98.0 MHz) and a simulated DAB multiplex (block 12C, 227.360 MHz) with the identification of two transmitters: tune to either. Both are marked as simulated. The first block of each tuning takes a few seconds to make.
+
+## Trying without a radio
+
+| Simulated fault (`simulation_fault`) | What it shows |
+|---|---|
+| `none` | a clean signal |
+| `weak_signal` | noise: low MER and SNR in DAB |
+| `echo` | DAB only: a second path at 280 µs, outside the guard interval |
+| `spectral_regrowth` | the spectrum mask exceeded (raised shoulders in DAB, a spur 400 kHz away in FM) |
+| `frequency_error` | the carrier moved 2 kHz (DAB) or 3 kHz (FM) |
+| `over_deviation` | FM only: deviation past 75 kHz |
+| `no_tii` | DAB only: no transmitter identification |
+
+`POST /api/v1/analyzer/options` with `{"simulation_fault": "echo"}` chooses one; only the synthetic signal takes it, the answers stay marked as simulated, and a restart goes back to `none`. `"simulation_faults": false` in the settings refuses every fault.
+
+To measure a recording instead, give `serve --file demo.cu8`, or set `"replay_file": "/path/demo.cu8"` in the settings: `serve --synthetic` (what the service of SYNWAVE-OS runs) then plays that file, marked with the origin its sidecar says.
 
 ## Seeing it in SYNWAVE-SERVER, Studio and the screen
 
 The panels of the analyzer stay empty until the server is told where the analyzer is. With both on one computer, start `serve` and set `SYNWAVE_ANALYZER_URL=http://127.0.0.1:8095` for the server. The analyzer looks at one frequency, the one of its settings: one FM station or one DAB block.
+
+## Switching parts of the report
+
+`POST /api/v1/analyzer/options` also takes `{"features": {"dab_tii": false}}` (`dab_tii`, `dab_constellation`, `dab_impulse_response`, `dab_mask`, `dab_mask_trace`, `fm_mask`). `GET /api/v1/analyzer` says what is set in `options`.
 
 ## Signals, traces and long periods
 
@@ -64,7 +84,7 @@ Interleaved I and Q in a file ending in `.cu8` (what `rtl_sdr` writes), `.cs8`, 
 
 ## HTTP API
 
-For SYNWAVE-SERVER and other clients. Everything is read with `GET`; what can be changed is where the receiver listens, the markers and the request of a sweep.
+For SYNWAVE-SERVER and other clients. Everything is read with `GET`; what can be changed is where the receiver listens, the markers, the request of a sweep and the options.
 
 | Path | Answer |
 |---|---|
@@ -80,7 +100,7 @@ For SYNWAVE-SERVER and other clients. Everything is read with `GET`; what can be
 
 `POST /api/v1/analyzer/tuning` with `Content-Type: application/json` and one or more of `frequency_hz` (24 MHz to 1766 MHz), `sample_rate_hz` (the width seen: 1024000, 1536000, 2048000 or 2400000) and `gain_db` (above 0, up to 50). It is reception only. The channel and the offset of the tuner follow the band (band III: DAB; elsewhere: FM). The answer is `{"tuning": ...}`; the last results are dropped until the next block is measured. The settings file is not rewritten: a restart goes back to it. A recording answers 409; `serve --no-tuning` refuses every change in the same way. With a `token_sha256` the request needs the token; without one it is accepted from this computer only.
 
-`GET /api/v1/analyzer` carries `tuning`: `tunable`, `frequency_hz`, `sample_rate_hz`, `gain_db` and `spans_hz`. With `--synthetic` the pretend station stays at the frequency of the settings file: tuning away from it leaves noise, and the gain changes nothing.
+`GET /api/v1/analyzer` carries `tuning`: `tunable`, `frequency_hz`, `sample_rate_hz`, `gain_db` and `spans_hz`. Moving between band III and the rest also changes the width to 2.048 or back to 1.024 MS/s when none is asked for. With `--synthetic` the pretend stations stay where they are (98.0 MHz and 227.360 MHz, or the frequency of the settings file for its band): tuning away leaves noise, and the gain changes nothing.
 
 ## Answers
 

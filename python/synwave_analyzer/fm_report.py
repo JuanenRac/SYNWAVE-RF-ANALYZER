@@ -83,7 +83,7 @@ def telemetry(figures: dict, spectrum: dict | None, rds: dict) -> dict:
 
 
 def fm_report(samples: list[complex], sample_rate_hz: float, offset_hz: float, simulated: bool | None, station: RdsData,
-              deemphasis_us: float = 50.0) -> dict:
+              deemphasis_us: float = 50.0, with_mask: bool = True) -> dict:
     """{"status": "ok", ...} or the reason why there is nothing to read. `station` keeps the RDS read between blocks."""
     if sample_rate_hz < MIN_SAMPLE_RATE_HZ:
         return {"status": "sample_rate_too_low"}
@@ -114,4 +114,4 @@ def fm_report(samples: list[complex], sample_rate_hz: float, offset_hz: float, s
     }
     spectrum = mpx_spectrum(mpx, rate)
     return {"status": "ok", **values, "mpx_spectrum": spectrum, "rds": rds, "telemetry": telemetry(values, spectrum, rds),
-            "audio": audio_report(mpx, rate, deemphasis_us), "mask": fm_mask_report(block, sample_rate_hz, offset_hz)}
+            "audio": audio_report(mpx, rate, deemphasis_us), "mask": fm_mask_report(block, sample_rate_hz, offset_hz) if with_mask else None}
