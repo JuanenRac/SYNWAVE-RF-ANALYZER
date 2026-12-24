@@ -25,8 +25,10 @@ def fm_case() -> dict:
     config = settings.load()
     block = synthetic_block(config, count=262144)
     report = Analyzer(config, lambda: block).process(block)
-    # The keys added after that file was written have their own tests (test_base_features.py).
+    # The keys added after that file was written have their own tests (test_base_features.py, test_wide_and_quality.py).
     del report["signals"], report["channel"]["snr_estimate_db"]
+    del report["channel"]["adjacent_lower_db"], report["channel"]["adjacent_upper_db"]
+    del report["fm"]["audio"], report["fm"]["mask"]
     return json.loads(json.dumps(report))
 
 

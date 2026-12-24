@@ -12,7 +12,7 @@ from pathlib import Path
 
 COLUMNS = ("time_utc", "simulated", "origin", "frequency_hz", "power_dbfs", "snr_estimate_db", "occupied_bandwidth_hz",
            "clipped_fraction", "signals", "peak_deviation_hz", "pilot_deviation_hz", "mpx_power_dbr", "rds_pi", "rds_ps",
-           "mer_db", "dab_snr_db", "mask_margin_db", "error")
+           "mer_db", "dab_snr_db", "mask_margin_db", "error", "thd_percent", "fm_mask_passed", "fm_mask_margin_db")
 
 
 def _cell(value: object) -> object:
@@ -44,6 +44,9 @@ def row(when: float, result: dict | None, error: str | None) -> dict:
         "dab_snr_db": dab.get("snr_db"),
         "mask_margin_db": mask.get("worst_margin_db"),
         "error": error,
+        "thd_percent": (fm.get("audio") or {}).get("thd_percent"),
+        "fm_mask_passed": (fm.get("mask") or {}).get("passed"),
+        "fm_mask_margin_db": (fm.get("mask") or {}).get("worst_margin_db"),
     }
     return {key: _cell(values[key]) for key in COLUMNS}
 
@@ -51,8 +54,13 @@ def row(when: float, result: dict | None, error: str | None) -> dict:
 def append(path: Path | str, when: float, result: dict | None, error: str | None) -> None:
     path = Path(path)
     new = not path.exists() or path.stat().st_size == 0
+    # A file written by an older version keeps its own columns: its header stays true for every line.
+    columns: list[str] | tuple[str, ...] = COLUMNS
+    if not new:
+        with path.open(encoding="utf-8", newline="") as handle:
+            columns = next(csv.reader(handle), None) or COLUMNS
     with path.open("a", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, COLUMNS)
+        writer = csv.DictWriter(handle, columns, extrasaction="ignore")
         if new:
             writer.writeheader()
         writer.writerow(row(when, result, error))

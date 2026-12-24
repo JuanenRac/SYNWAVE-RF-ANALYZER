@@ -9,6 +9,7 @@ It finds energy, not stations: a spur of the receiver is listed like anything el
 """
 from __future__ import annotations
 
+from .bands import name_of
 from .spectrum import db
 
 #: Centre of each block of band III, in kHz.
@@ -20,7 +21,6 @@ DAB_BLOCKS_KHZ = {
     "12B": 225648, "12C": 227360, "12D": 229072, "13A": 230784, "13B": 232496, "13C": 234208, "13D": 235776,
     "13E": 237488, "13F": 239200,
 }
-BANDS = (("fm_broadcast", 87_500_000.0, 108_000_000.0), ("dab_band_iii", 174_000_000.0, 240_000_000.0))
 #: Stretches closer than this are one signal.
 MERGE_GAP_HZ = 10_000.0
 MAX_SIGNALS = 64
@@ -28,7 +28,7 @@ MAX_SIGNALS = 64
 
 def band_of(frequency_hz: float) -> tuple[str | None, str | None]:
     """(band, DAB block) of a frequency; None for what is not known."""
-    band = next((name for name, low, high in BANDS if low <= frequency_hz <= high), None)
+    band = name_of(frequency_hz)
     block = None
     if band == "dab_band_iii":
         name, centre = min(DAB_BLOCKS_KHZ.items(), key=lambda item: abs(item[1] * 1000.0 - frequency_hz))

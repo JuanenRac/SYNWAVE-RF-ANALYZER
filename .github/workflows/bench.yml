@@ -1,0 +1,41 @@
+# =============================================================================
+# SYNWAVE - Time per block of the analyzer
+# Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+# GPL-3.0-or-later - see LICENSE
+# =============================================================================
+# Belongs to this repository alone; ci.yml is written by SYNWAVE-DOCS.
+
+name: Time per block
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/bench.yml"
+      - "python/**"
+      - "tools/bench_blocks.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: Measure on arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Install the Python packages
+        run: python -m pip install "numpy>=1.26"
+      - name: Time the blocks
+        run: |
+          python tools/bench_blocks.py > times.md
+          cat times.md
+          cat times.md >> "$GITHUB_STEP_SUMMARY"

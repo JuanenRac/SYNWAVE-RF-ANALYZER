@@ -16,6 +16,7 @@ import numpy as np
 from .filters import decimate, lowpass
 from .fm import MAX_DEVIATION_HZ, MIN_SAMPLE_RATE_HZ, analyse, demodulate
 from .measure import hann
+from .quality import audio_report, fm_mask_report
 from .rds import RdsData, block_errors, find_groups, recover_bits, subcarrier_deviation
 
 BAND_HZ = (87_400_000.0, 108_100_000.0)
@@ -81,10 +82,12 @@ def telemetry(figures: dict, spectrum: dict | None, rds: dict) -> dict:
     }
 
 
-def fm_report(samples: list[complex], sample_rate_hz: float, offset_hz: float, simulated: bool | None, station: RdsData) -> dict:
+def fm_report(samples: list[complex], sample_rate_hz: float, offset_hz: float, simulated: bool | None, station: RdsData,
+              deemphasis_us: float = 50.0) -> dict:
     """{"status": "ok", ...} or the reason why there is nothing to read. `station` keeps the RDS read between blocks."""
     if sample_rate_hz < MIN_SAMPLE_RATE_HZ:
         return {"status": "sample_rate_too_low"}
+    block = samples
     channel, rate = to_channel(samples, sample_rate_hz, offset_hz)
     if len(channel) < 8192:
         return {"status": "block_too_short"}
@@ -110,4 +113,5 @@ def fm_report(samples: list[complex], sample_rate_hz: float, offset_hz: float, s
         "block_error_rate": round(bad / blocks, 4) if blocks else None,
     }
     spectrum = mpx_spectrum(mpx, rate)
-    return {"status": "ok", **values, "mpx_spectrum": spectrum, "rds": rds, "telemetry": telemetry(values, spectrum, rds)}
+    return {"status": "ok", **values, "mpx_spectrum": spectrum, "rds": rds, "telemetry": telemetry(values, spectrum, rds),
+            "audio": audio_report(mpx, rate, deemphasis_us), "mask": fm_mask_report(block, sample_rate_hz, offset_hz)}

@@ -3,14 +3,15 @@
 # Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 # GPL-3.0-or-later - see LICENSE
 # =============================================================================
-"""Settings of the receiving side (receiver.json) and capture with the `rtl_sdr` program. Reception only."""
+"""Settings of the receiving side (receiver.json) and capture with the `rtl_sdr` program; other receivers are in sources.py.
+Reception only."""
 from __future__ import annotations
 
 import json
 import math
 import re
 import subprocess
-from dataclasses import MISSING, dataclass, fields, replace
+from dataclasses import MISSING, dataclass, field, fields, replace
 from pathlib import Path
 
 from .config import ConfigError
@@ -18,6 +19,9 @@ from .iq import IqBlock, decode
 from .measure import MeasureError
 
 DEFAULT_PATH = Path(__file__).with_name("receiver.json")
+DEVICES = ("rtl-sdr", "hackrf", "airspy", "soapysdr")
+#: Rates an Airspy R2 or Mini offers that a block can be measured at.
+AIRSPY_RATES_HZ = (2_500_000, 3_000_000, 6_000_000)
 
 
 @dataclass(frozen=True)
@@ -47,6 +51,18 @@ class ReceiverConfig:
     detect_threshold_db: float = 10.0
     #: Narrower stretches are not listed (spurs, the spike at the centre of the receiver).
     detect_min_width_hz: float = 5000.0
+    #: Which receiver `serve --rtl` and friends read; only the RTL-SDR is the default.
+    device: str = "rtl-sdr"
+    hackrf_command: list[str] = field(default_factory=lambda: ["hackrf_transfer"])
+    airspy_command: list[str] = field(default_factory=lambda: ["airspy_rx"])
+    #: LNA gain of a HackRF (0 to 40 in steps of 8); `gain_db` is its VGA gain. Its RF amplifier stays off.
+    hackrf_lna_db: int = 16
+    #: Device arguments given to SoapySDR, for instance "driver=lime".
+    soapy_args: str = ""
+    #: Frequencies whose level is given apart, at most 8.
+    markers_hz: list[float] = field(default_factory=list)
+    #: De-emphasis of the demodulated audio: 50 in Europe, 75 in the Americas, 0 for none.
+    audio_deemphasis_us: float = 50.0
 
     def __post_init__(self) -> None:
         def need(ok: bool, name: str) -> None:
@@ -54,7 +70,19 @@ class ReceiverConfig:
                 raise ConfigError(f"{name} is out of range")
 
         need(24_000_000 <= self.frequency_hz <= 1_766_000_000, "frequency_hz")
-        need(225_001 <= self.sample_rate_hz <= 300_000 or 900_001 <= self.sample_rate_hz <= 2_400_000, "sample_rate_hz")
+        need(self.device in DEVICES, "device")
+        rate = self.sample_rate_hz
+        need({
+            "rtl-sdr": 225_001 <= rate <= 300_000 or 900_001 <= rate <= 2_400_000,
+            "hackrf": 2_000_000 <= rate <= 8_000_000,
+            "airspy": rate in AIRSPY_RATES_HZ,
+            "soapysdr": 225_001 <= rate <= 8_000_000,
+        }.get(self.device, False), "sample_rate_hz")
+        need(self.hackrf_lna_db in range(0, 41, 8), "hackrf_lna_db")
+        need(bool(self.hackrf_command), "hackrf_command")
+        need(bool(self.airspy_command), "airspy_command")
+        need(len(self.markers_hz) <= 8 and all(24_000_000 <= m <= 1_766_000_000 for m in self.markers_hz), "markers_hz")
+        need(self.audio_deemphasis_us in (0, 50, 75), "audio_deemphasis_us")
         need(0 < self.gain_db <= 50, "gain_db")
         need(-1000 <= self.ppm <= 1000, "ppm")
         need(abs(self.tune_offset_hz) + self.channel_width_hz / 2 <= self.sample_rate_hz / 2, "tune_offset_hz")
@@ -81,7 +109,7 @@ def parse(raw: object) -> ReceiverConfig:
     if not isinstance(raw, dict):
         raise ConfigError("the configuration has to be an object")
     names = {f.name: str(f.type) for f in fields(ReceiverConfig)}
-    required = {f.name for f in fields(ReceiverConfig) if f.default is MISSING}
+    required = {f.name for f in fields(ReceiverConfig) if f.default is MISSING and f.default_factory is MISSING}
     unknown, missing = sorted(set(raw) - set(names)), sorted(required - set(raw))
     if unknown or missing:
         raise ConfigError(f"unknown keys: {unknown}; missing keys: {missing}")
@@ -100,6 +128,11 @@ def parse(raw: object) -> ReceiverConfig:
             if not isinstance(value, str):
                 raise ConfigError(f"{name} has to be a text")
             values[name] = value
+        elif kind == "list[float]":
+            if not isinstance(value, list) or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+                                                      for v in value):
+                raise ConfigError(f"{name} has to be a list of numbers")
+            values[name] = [float(v) for v in value]
         else:
             if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
                 raise ConfigError(f"{name} has to be a list of texts")

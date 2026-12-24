@@ -22,7 +22,7 @@ from .measure import MeasureError
 #: cu8 is what `rtl_sdr` writes.
 FORMATS = {"cu8": ("B", 127.4, 128.0), "cs8": ("b", 0.0, 128.0), "cs16": ("h", 0.0, 32768.0), "cf32": ("f", 0.0, 1.0)}
 #: Where the samples come from. "recording" is a file of unknown origin.
-ORIGINS = ("synthetic", "rtl-sdr", "recording")
+ORIGINS = ("synthetic", "rtl-sdr", "hackrf", "airspy", "soapysdr", "recording")
 
 
 @dataclass(frozen=True)

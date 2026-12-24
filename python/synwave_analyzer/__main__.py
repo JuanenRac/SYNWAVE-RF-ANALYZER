@@ -8,7 +8,9 @@
     python -m synwave_analyzer synth out.cu8
     python -m synwave_analyzer capture out.cu8 --frequency 98.0e6
     python -m synwave_analyzer measure out.cu8
-    python -m synwave_analyzer serve --rtl | --file out.cu8 | --synthetic [--log history.csv]
+    python -m synwave_analyzer serve --rtl | --hackrf | --airspy | --soapy | --file out.cu8 | --synthetic
+                                [--log blocks.csv] [--history folder]
+    python -m synwave_analyzer history folder
     python -m synwave_analyzer sweep band.csv --start 87.5e6 --stop 108e6 --rtl | --synthetic
     python -m synwave_analyzer dab-synth dab.cu8 [--eti multiplex.eti]   # a DAB file, nothing is transmitted
 """
@@ -21,13 +23,14 @@ import threading
 from dataclasses import replace
 from pathlib import Path
 
-from . import iq, receiver
+from . import iq, receiver, sources, survey
 from . import sweep as sweeping
 from .config import ConfigError
 from .dab import eti, modulator, pattern, tables
 from .measure import MeasureError
 from .scene import synthetic_block
 from .service import Analyzer, Source, make_server
+from .survey import SpectrumHistory
 
 
 def synthetic_tuner(station_hz: int):
@@ -47,8 +50,8 @@ def synthetic_tuner(station_hz: int):
     return tune
 
 
-def rtl_tuner(config: receiver.ReceiverConfig) -> Source:
-    return lambda: receiver.capture(config)
+def device_tuner(config: receiver.ReceiverConfig) -> Source:
+    return lambda: sources.capture(config)
 
 
 def file_source(path: str, config: receiver.ReceiverConfig) -> Source:
@@ -123,11 +126,20 @@ def parser() -> argparse.ArgumentParser:
     how = band.add_mutually_exclusive_group(required=True)
     how.add_argument("--rtl", action="store_true", help="receive with an RTL-SDR")
     how.add_argument("--synthetic", action="store_true", help="SYNTHETIC signal at --frequency, marked as simulated")
+    for name in ("hackrf", "airspy", "soapy"):
+        how.add_argument(f"--{name}", action="store_true", help=f"receive with {name} (optional, reception only)")
+    past = commands.add_parser("history", help="list the signals of a spectrum history")
+    past.add_argument("directory")
     serve = commands.add_parser("serve", help="answer the results over HTTP")
     source = serve.add_mutually_exclusive_group(required=True)
     source.add_argument("--rtl", action="store_true", help="receive with an RTL-SDR")
     source.add_argument("--file", help="play a recording over and over")
     source.add_argument("--synthetic", action="store_true", help="SYNTHETIC signal, marked as simulated")
+    for name in ("hackrf", "airspy", "soapy"):
+        source.add_argument(f"--{name}", action="store_true", help=f"receive with {name} (optional, reception only)")
+    serve.add_argument("--history", help="folder for the spectrum history, one file for each day")
+    serve.add_argument("--history-seconds", type=float, default=60.0, help="length of each line of the history")
+    serve.add_argument("--history-days", type=int, default=0, help="days of history kept; 0 keeps everything")
     serve.add_argument("--log", help="CSV file that gets one line for each measured block")
     serve.add_argument("--no-tuning", action="store_true", help="do not let clients change frequency, width or gain")
     return top
@@ -137,7 +149,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         frequency = None if args.frequency is None else round(args.frequency)
-        config = receiver.load(args.config, frequency_hz=frequency, block_seconds=getattr(args, "seconds", None))
+        device = next((device for flag, device in (("rtl", "rtl-sdr"), ("hackrf", "hackrf"), ("airspy", "airspy"),
+                                                   ("soapy", "soapysdr")) if getattr(args, flag, False)), None)
+        # A receiver that does not reach the rate of the settings file gets its narrowest one.
+        rate = None
+        if device in ("hackrf", "airspy"):
+            loaded = receiver.load(args.config).sample_rate_hz
+            if device == "hackrf" and loaded < 2_000_000:
+                rate = 2_048_000
+            if device == "airspy" and loaded not in receiver.AIRSPY_RATES_HZ:
+                rate = receiver.AIRSPY_RATES_HZ[0]
+        config = receiver.load(args.config, frequency_hz=frequency, block_seconds=getattr(args, "seconds", None), device=device,
+                               sample_rate_hz=rate)
         if args.command == "synth":
             block = synthetic_block(config)
             iq.write_file(args.out, iq.encode(block.samples, iq.format_of(Path(args.out))), block.sample_rate_hz,
@@ -159,9 +182,9 @@ def main(argv: list[str] | None = None) -> int:
             result["fm"].get("telemetry", {}).get("mpx", {}).pop("spectrum", None)
             print(json.dumps({"level_unit": "dBFS", "calibrated": False, **result}, indent=2))
         elif args.command == "sweep":
-            if args.rtl:
+            if device is not None:
                 def tuned(settings: receiver.ReceiverConfig, center: float) -> iq.IqBlock:
-                    return receiver.capture(replace(settings, frequency_hz=round(center)))
+                    return sources.capture(replace(settings, frequency_hz=round(center)))
             else:
                 # The station stays at its frequency; the sweep tunes around it.
                 def tuned(settings: receiver.ReceiverConfig, center: float) -> iq.IqBlock:
@@ -170,17 +193,34 @@ def main(argv: list[str] | None = None) -> int:
             Path(args.out).write_text(found.csv(), encoding="utf-8")
             print(json.dumps({"level_unit": "dBFS", "calibrated": False, "simulated": found.simulated, "tunings": found.tunings,
                               "clipped_fraction": found.clipped_fraction, "signals": found.signals(config)}, indent=2))
+        elif args.command == "history":
+            print(json.dumps({"level_unit": "dBFS", "calibrated": False,
+                              **survey.occupancy(args.directory, config.detect_threshold_db, config.detect_min_width_hz)}, indent=2))
         else:
-            tuner = None
-            if args.rtl:
-                tuner = rtl_tuner
+            tuner, sweeper = None, None
+            if device is not None:
+                tuner = device_tuner
                 read = tuner(config)
+
+                def sweeper(settings: receiver.ReceiverConfig, center: float) -> iq.IqBlock:
+                    return sources.capture(replace(settings, frequency_hz=round(center)))
             elif args.file:
                 read = file_source(args.file, config)
             else:
                 tuner = synthetic_tuner(config.frequency_hz)
                 read = tuner(config)
-            analyzer = Analyzer(config, read, tuner=None if args.no_tuning else tuner)
+                station = config.frequency_hz
+
+                def sweeper(settings: receiver.ReceiverConfig, center: float) -> iq.IqBlock:
+                    return synthetic_block(replace(settings, frequency_hz=station), center_hz=center)
+
+            if args.no_tuning:
+                tuner, sweeper = None, None
+            analyzer = Analyzer(config, read, tuner=tuner, sweeper=sweeper)
+            if args.history:
+                if args.history_seconds <= 0 or args.history_days < 0:
+                    raise ConfigError("--history-seconds has to be positive and --history-days not negative")
+                analyzer.history = SpectrumHistory(args.history, args.history_seconds, args.history_days)
             analyzer.log = args.log
             server = make_server(analyzer)
             stop = threading.Event()
@@ -191,6 +231,8 @@ def main(argv: list[str] | None = None) -> int:
             except KeyboardInterrupt:
                 pass
             finally:
+                if analyzer.history is not None:
+                    analyzer.history.flush()
                 stop.set()
                 server.server_close()
     except (MeasureError, ConfigError, OSError) as error:
