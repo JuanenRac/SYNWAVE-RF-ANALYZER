@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technologies | C++20, Python 3.11+ |
 | Cible | Linux sur le module de calcul |
 | Licence | GPL-3.0-or-later |
-| Tests | 76 (`ctest`, `unittest`) |
+| Tests | 120 (`ctest`, `unittest`) |
 
 ## 📡 De quoi il s'agit
 
@@ -63,7 +63,7 @@ Les résultats parviennent au serveur avec leur qualité. Mesurer n'autorise jam
 
 ## 🔧 Ce qui existe aujourd'hui
 
-Un modèle de mesure sur des échantillons synthétiques, en Python et en C++ avec les mêmes étapes : spectre avec fenêtre de Hann, niveau, fréquence, harmoniques avec distorsion totale et densité de bruit, chaque valeur avec son incertitude déclarée. Un générateur synthétique à graine et une source de bruit portable font qu'une graine donne le même bloc dans les deux langages, et un test de parité vérifie qu'ils concordent. Les paramètres sont dans un fichier de configuration. Avec des tests. En Python, il démodule aussi la FM et mesure le composite sur des échantillons synthétiques.
+Un modèle de mesure sur des échantillons synthétiques, en Python et en C++ avec les mêmes étapes : spectre avec fenêtre de Hann, niveau, fréquence, harmoniques avec distorsion totale et densité de bruit, chaque valeur avec son incertitude déclarée. Un générateur synthétique à graine et une source de bruit portable font qu'une graine donne le même bloc dans les deux langages, et un test de parité vérifie qu'ils concordent. Les paramètres sont dans un fichier de configuration. Avec des tests. En Python, il démodule aussi la FM et mesure le composite sur des échantillons synthétiques. Il écrit aussi des multiplex DAB dans des fichiers IQ (rien n'est émis) et les mesure : synchronisation, occupation, masque de spectre, MER et FIC.
 
 ## 📊 État du projet
 

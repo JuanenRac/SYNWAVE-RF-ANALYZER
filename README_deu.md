@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technik | C++20, Python 3.11+ |
 | Ziel | Linux auf dem Rechenmodul |
 | Lizenz | GPL-3.0-or-later |
-| Tests | 76 (`ctest`, `unittest`) |
+| Tests | 120 (`ctest`, `unittest`) |
 
 ## 📡 Worum es geht
 
@@ -63,7 +63,7 @@ Ergebnisse gehen mit ihrer Güte an den Server. Messen erteilt nie eine Sendefre
 
 ## 🔧 Was heute vorhanden ist
 
-Ein Messmodell für synthetische Abtastwerte, in Python und C++ mit denselben Schritten: Spektrum mit Hann-Fenster, Pegel, Frequenz, Oberwellen mit Gesamtverzerrung und Rauschdichte, jeder Wert mit seiner angegebenen Unsicherheit. Ein Seed-basierter synthetischer Generator und eine portable Rauschquelle sorgen dafür, dass ein Seed in beiden Sprachen denselben Block liefert; ein Paritätstest prüft die Übereinstimmung. Die Parameter stehen in einer Konfigurationsdatei. Mit Tests. In Python demoduliert es außerdem FM und misst das Multiplexsignal an synthetischen Abtastwerten.
+Ein Messmodell für synthetische Abtastwerte, in Python und C++ mit denselben Schritten: Spektrum mit Hann-Fenster, Pegel, Frequenz, Oberwellen mit Gesamtverzerrung und Rauschdichte, jeder Wert mit seiner angegebenen Unsicherheit. Ein Seed-basierter synthetischer Generator und eine portable Rauschquelle sorgen dafür, dass ein Seed in beiden Sprachen denselben Block liefert; ein Paritätstest prüft die Übereinstimmung. Die Parameter stehen in einer Konfigurationsdatei. Mit Tests. In Python demoduliert es außerdem FM und misst das Multiplexsignal an synthetischen Abtastwerten. Außerdem schreibt es DAB-Multiplexe in IQ-Dateien (nichts wird gesendet) und vermisst sie: Synchronisation, Bandbelegung, Spektrummaske, MER und FIC.
 
 ## 📊 Projektstatus
 

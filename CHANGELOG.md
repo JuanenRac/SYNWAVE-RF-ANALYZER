@@ -6,6 +6,7 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- README (eight languages) and architecture page: the DAB modulator and measurements under what is here today and the number of automated tests.
 - DAB modulator to an IQ file (`dab-synth`, `dab/modulator.py`): transmission mode I from an ETI(NI) file, or from a built-in simulated test multiplex, with simulated noise, frequency error and late start. It only writes files, always marked as synthetic; nothing is transmitted.
 - DAB measurements of a recording (`dab/receiver.py`): synchronisation and frequency error, occupied bandwidth, active carriers, null symbol depth, MER, the spectrum mask of EN 300 401 and the multiplex read from the FIC with the names of the DAB telemetry of SYNWAVE-CORE. In `measure`, in `GET /api/v1/analyzer/dab` and with `dab_receiver.json`. Tried on synthetic files only. See `docs/DAB.md`.
 - IQ recordings (`iq.py`): `.cu8`, `.cs8`, `.cs16` and `.cf32` with a `.json` file beside each that says the sample rate, the tuned frequency and the origin, so that synthetic data is always marked as simulated and a file of unknown origin as neither.
