@@ -30,6 +30,27 @@ from .scene import synthetic_block
 from .service import Analyzer, Source, make_server
 
 
+def synthetic_tuner(station_hz: int):
+    """The source of a SYNTHETIC station that stays at `station_hz` while the receiver is tuned around it."""
+
+    def tune(config: receiver.ReceiverConfig) -> Source:
+        made: list = []
+
+        def read() -> iq.IqBlock:
+            if not made:
+                made.append(synthetic_block(replace(config, frequency_hz=station_hz),
+                                            center_hz=config.frequency_hz + config.tune_offset_hz))
+            return made[0]
+
+        return read
+
+    return tune
+
+
+def rtl_tuner(config: receiver.ReceiverConfig) -> Source:
+    return lambda: receiver.capture(config)
+
+
 def file_source(path: str, config: receiver.ReceiverConfig) -> Source:
     """Blocks of a recording one after another, from the start again at the end."""
     position = 0
@@ -108,6 +129,7 @@ def parser() -> argparse.ArgumentParser:
     source.add_argument("--file", help="play a recording over and over")
     source.add_argument("--synthetic", action="store_true", help="SYNTHETIC signal, marked as simulated")
     serve.add_argument("--log", help="CSV file that gets one line for each measured block")
+    serve.add_argument("--no-tuning", action="store_true", help="do not let clients change frequency, width or gain")
     return top
 
 
@@ -149,14 +171,16 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"level_unit": "dBFS", "calibrated": False, "simulated": found.simulated, "tunings": found.tunings,
                               "clipped_fraction": found.clipped_fraction, "signals": found.signals(config)}, indent=2))
         else:
+            tuner = None
             if args.rtl:
-                read = lambda: receiver.capture(config)  # noqa: E731
+                tuner = rtl_tuner
+                read = tuner(config)
             elif args.file:
                 read = file_source(args.file, config)
             else:
-                block = synthetic_block(config)
-                read = lambda: block  # noqa: E731
-            analyzer = Analyzer(config, read)
+                tuner = synthetic_tuner(config.frequency_hz)
+                read = tuner(config)
+            analyzer = Analyzer(config, read, tuner=None if args.no_tuning else tuner)
             analyzer.log = args.log
             server = make_server(analyzer)
             stop = threading.Event()

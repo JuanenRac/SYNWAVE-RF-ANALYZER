@@ -42,7 +42,7 @@ Interleaved I and Q in a file ending in `.cu8` (what `rtl_sdr` writes), `.cs8`, 
 
 ## HTTP API
 
-For SYNWAVE-SERVER and other clients. Only `GET`; no request changes anything.
+For SYNWAVE-SERVER and other clients. Everything is read with `GET`; the one thing that can be changed is where the receiver listens (see below).
 
 | Path | Answer |
 |---|---|
@@ -53,10 +53,18 @@ For SYNWAVE-SERVER and other clients. Only `GET`; no request changes anything.
 | `/api/v1/analyzer/dab` | the DAB measurements of [DAB.md](DAB.md), when the frequency is in band III |
 | `/api/v1/analyzer/fm` | the figures of [FM_MEASUREMENTS.md](FM_MEASUREMENTS.md), the spectrum of the composite and RDS |
 
+## Tuning
+
+`POST /api/v1/analyzer/tuning` with `Content-Type: application/json` and one or more of `frequency_hz` (24 MHz to 1766 MHz), `sample_rate_hz` (the width seen: 1024000, 1536000, 2048000 or 2400000) and `gain_db` (above 0, up to 50). It is reception only. The channel and the offset of the tuner follow the band (band III: DAB; elsewhere: FM). The answer is `{"tuning": ...}`; the last results are dropped until the next block is measured. The settings file is not rewritten: a restart goes back to it. A recording answers 409; `serve --no-tuning` refuses every change in the same way. With a `token_sha256` the request needs the token; without one it is accepted from this computer only.
+
+`GET /api/v1/analyzer` carries `tuning`: `tunable`, `frequency_hz`, `sample_rate_hz`, `gain_db` and `spans_hz`. With `--synthetic` the pretend station stays at the frequency of the settings file: tuning away from it leaves noise, and the gain changes nothing.
+
+## Answers
+
 Every answer but the health one carries `state` (`waiting`, `ok` or `error`), `error`, `sequence`, `age_s`, `stale`, `origin`, `simulated`, `level_unit` and `calibrated: false`. What was not measured is `null`, never zero. When a capture fails the last results stay, marked stale.
 
 The API listens on `127.0.0.1`. To listen elsewhere, `token_sha256` has to hold the SHA-256 of a long random token, sent as `Authorization: Bearer <token>`; the server speaks plain HTTP, so anything beyond the computer belongs behind a TLS proxy.
 
 ## Speed
 
-The measurements are Python with [NumPy](THIRD_PARTY.md). A block of half a second takes about a second to measure on a desktop computer (not timed on the compute module), so the results are a sequence of snapshots, not a continuous watch.
+The measurements are Python with [NumPy](THIRD_PARTY.md). A block of half a second takes about a second to measure on a desktop computer (not timed on the compute module) and the next one starts `interval_s` (0.2 s) later, so the results are a sequence of snapshots, not a continuous watch.

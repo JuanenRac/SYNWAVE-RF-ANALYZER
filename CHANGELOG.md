@@ -10,6 +10,8 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- Tuning from a client: `POST /api/v1/analyzer/tuning` changes the frequency, the width (1.024 to 2.4 MS/s) and the gain of an RTL-SDR or of the synthetic signal, from the next block on. Reception only; a recording cannot be tuned, `serve --no-tuning` refuses every change, and `GET /api/v1/analyzer` says what is set in `tuning`.
+- The next block now starts 0.2 s after the one before (it was 2 s), so that the spectrum is refreshed sooner.
 - List of the signals that stand out of the floor (`signals` in `/api/v1/analyzer`), with width, power, estimated signal to noise ratio, broadcast band and DAB block. Two optional settings, `detect_threshold_db` and `detect_min_width_hz`.
 - Estimated signal to noise ratio of the channel (`channel.snr_estimate_db`).
 - Max hold and average traces in `/api/v1/analyzer/spectrum` since the tuning last changed.

@@ -164,7 +164,7 @@ class ServiceTest(unittest.TestCase):
         with self.assertRaises(MeasureError):
             Analyzer(CONFIG, lambda: silent).process(silent)
 
-    def test_http_needs_the_token_and_only_reads(self):
+    def test_http_needs_the_token_and_reads_are_not_written(self):
         config = replace(CONFIG, token_sha256=hashlib.sha256(b"secret").hexdigest())
         analyzer = Analyzer(config, lambda: BLOCK)
         server = make_server(analyzer)
@@ -187,7 +187,7 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(get("/api/v1/analyzer", "wrong")[0], 401)
         self.assertEqual(get("/api/v1/analyzer", "secret")[1]["state"], "waiting")
         self.assertEqual(get("/api/v1/none", "secret")[0], 404)
-        self.assertEqual(get("/api/v1/analyzer", "secret", "POST")[0], 501)
+        self.assertEqual(get("/api/v1/analyzer", "secret", "POST")[0], 404)
 
 
 if __name__ == "__main__":
