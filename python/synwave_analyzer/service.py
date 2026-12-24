@@ -23,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import __version__
 from .config import ConfigError
 from .dab.receiver import analyse as dab_report
+from .fm import MpxPowerWindow
 from .fm_report import BAND_HZ, fm_report
 from .iq import IqBlock
 from .measure import MeasureError
@@ -47,6 +48,8 @@ class Analyzer:
         self.lock = threading.Lock()
         #: RDS read so far, kept between blocks. Only the acquisition thread touches it.
         self.station = RdsData()
+        #: MPX power of the blocks of this station. Only the acquisition thread touches it.
+        self.mpx_power = MpxPowerWindow()
         self.sequence = 0
         self.latest: dict | None = None
         self.rows: deque[dict] = deque(maxlen=config.waterfall_rows)
@@ -68,7 +71,9 @@ class Analyzer:
         else:
             fm = fm_report(block.samples, block.sample_rate_hz, offset, block.simulated, self.station)
         if fm["status"] == "no_carrier":
-            self.station = RdsData()
+            self.station, self.mpx_power = RdsData(), MpxPowerWindow()
+        elif fm["status"] == "ok":
+            fm["bs412"] = self.mpx_power.add(fm["duration_s"], fm["mpx_power_dbr"])
         if DAB_BAND_HZ[0] <= config.frequency_hz <= DAB_BAND_HZ[1]:
             dab = {"simulated": block.simulated, **dab_report(block.samples, block.sample_rate_hz, offset)}
         else:

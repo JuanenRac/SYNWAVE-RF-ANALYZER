@@ -120,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
             result = Analyzer(config, lambda: block).process(block)
             result.pop("spectrum")
             result["fm"].pop("mpx_spectrum", None)
+            result["fm"].get("telemetry", {}).get("mpx", {}).pop("spectrum", None)
             print(json.dumps({"level_unit": "dBFS", "calibrated": False, **result}, indent=2))
         else:
             if args.rtl:

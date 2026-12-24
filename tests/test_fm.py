@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
-from synwave_analyzer.fm import analyse, demodulate, synthesize_fm  # noqa: E402
+from synwave_analyzer.fm import MpxPowerWindow, analyse, demodulate, synthesize_fm  # noqa: E402
 from synwave_analyzer.measure import MeasureError  # noqa: E402
 
 RATE = 256000.0
@@ -21,6 +21,16 @@ def measured(**parts):
 
 
 class FmTest(unittest.TestCase):
+    def test_the_power_window_averages_powers_and_keeps_the_last_sixty_seconds(self):
+        window = MpxPowerWindow()
+        first = window.add(30.0, 3.0103)
+        self.assertEqual((first["covered_s"], first["complete"]), (30.0, False))
+        second = window.add(30.0, 0.0)
+        self.assertEqual((second["covered_s"], second["complete"]), (60.0, True))
+        self.assertAlmostEqual(second["power_dbr"], 10.0 * math.log10(1.5), places=3)
+        self.assertAlmostEqual(window.add(30.0, 0.0)["power_dbr"], 0.0, places=6)
+        self.assertIsNone(MpxPowerWindow().add(1.0, None)["power_dbr"])
+
     def test_an_unmodulated_carrier_reads_its_offset_and_nothing_else(self):
         m = measured(offset_hz=1500.0)
         self.assertAlmostEqual(m.carrier_offset_hz, 1500.0, places=6)

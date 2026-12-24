@@ -13,6 +13,7 @@ from __future__ import annotations
 import cmath
 import math
 from collections.abc import Sequence
+from datetime import date, datetime, time, timedelta, timezone
 from operator import mul
 
 from .filters import decimate, lowpass
@@ -110,6 +111,65 @@ def find_groups(bits: Sequence[int]) -> list[tuple[int, int, int, int]]:
     return groups
 
 
+def block_errors(bits: Sequence[int]) -> tuple[int, int]:
+    """(blocks with a wrong check word, blocks looked at), counted from the first group received without an error.
+
+    While the blocks stay in step each one is judged by itself. When a whole group is wrong the next good group is looked
+    for, and what was skipped counts as wrong. Without any good group there is nothing to count: (0, 0).
+    """
+
+    def good(at: int, expected: tuple[int, ...]) -> bool:
+        value = 0
+        for bit in bits[at : at + 26]:
+            value = value << 1 | bit
+        return (value & 0x3FF) ^ check_bits(value >> 10) in expected
+
+    def group_at(at: int) -> bool:
+        return all(good(at + 26 * index, expected) for index, expected in enumerate(_EXPECTED))
+
+    def next_group(at: int) -> int | None:
+        return next((n for n in range(at, len(bits) - 103) if group_at(n)), None)
+
+    bad = total = 0
+    at = next_group(0)
+    while at is not None and at + 104 <= len(bits):
+        wrong = sum(not good(at + 26 * index, expected) for index, expected in enumerate(_EXPECTED))
+        if wrong < 4:
+            bad, total, at = bad + wrong, total + 4, at + 104
+            continue
+        found = next_group(at + 1)
+        end = len(bits) if found is None else found
+        skipped = (end - at) // 26
+        bad, total, at = bad + skipped, total + skipped, found
+    return bad, total
+
+
+def subcarrier_deviation(mpx: Sequence[float], sample_rate_hz: float) -> float:
+    """Peak deviation in hertz of the 57 kHz subcarrier: the level that 99.9 % of its envelope stays under.
+
+    Noise in the same band is part of the reading.
+    """
+    factor = int(sample_rate_hz // 16000)
+    step = -2j * math.pi * SUBCARRIER_HZ / sample_rate_hz
+    taps = lowpass(2400.0, sample_rate_hz, 32 * factor + 1)
+    base = decimate([v * cmath.exp(step * i) for i, v in enumerate(mpx)], taps, factor)
+    edge = 32  # the filter has not filled yet at both ends
+    envelope = sorted(abs(z) for z in base[edge:-edge])
+    return 2.0 * envelope[int(0.999 * (len(envelope) - 1))] if envelope else 0.0
+
+
+def _clock(c: int, d: int, b: int) -> str | None:
+    """The date and local time of a group 4A, in ISO 8601 with its offset from UTC; None when a part is out of range."""
+    day = (b & 3) << 15 | c >> 1
+    hour, minute = (c & 1) << 4 | d >> 12, d >> 6 & 0x3F
+    half_hours = d & 0x1F
+    if not day or hour > 23 or minute > 59 or half_hours > 28:
+        return None
+    zone = timezone(timedelta(minutes=(-30 if d & 0x20 else 30) * half_hours))
+    moment = datetime.combine(date(1858, 11, 17) + timedelta(days=day), time(hour, minute), timezone.utc)
+    return moment.astimezone(zone).isoformat()
+
+
 def _text(codes: Sequence[int]) -> str:
     return "".join(chr(c) if 0x20 <= c < 0x7F else "?" for c in codes)
 
@@ -122,6 +182,11 @@ class RdsData:
         self.pty: int | None = None
         self.tp: bool | None = None
         self.ta: bool | None = None
+        #: True for music, False for speech.
+        self.ms: bool | None = None
+        #: Clock of the latest group 4A, in ISO 8601.
+        self.ct: str | None = None
+        self.af_hz: set[int] = set()
         self.groups = 0
         self._ps: dict[int, tuple[int, int]] = {}
         self._rt: dict[int, list[int]] = {}
@@ -136,8 +201,12 @@ class RdsData:
         kind, version = b >> 12, b >> 11 & 1
         self.tp, self.pty = bool(b >> 10 & 1), b >> 5 & 0x1F
         if kind == 0:
-            self.ta = bool(b >> 4 & 1)
+            self.ta, self.ms = bool(b >> 4 & 1), bool(b >> 3 & 1)
+            if not version and c >> 8 != 250:  # 250 announces a frequency outside band II
+                self.af_hz.update(87_500_000 + 100_000 * code for code in (c >> 8, c & 0xFF) if 1 <= code <= 204)
             self._ps[b & 3] = (d >> 8, d & 0xFF)
+        elif kind == 4 and not version:
+            self.ct = _clock(c, d, b) or self.ct
         elif kind == 2:
             flag = (version, b >> 4 & 1)
             if flag != self._rt_flag:
@@ -171,6 +240,9 @@ class RdsData:
             "pty": self.pty,
             "tp": self.tp,
             "ta": self.ta,
+            "ms": self.ms,
+            "ct": self.ct,
+            "af_hz": sorted(self.af_hz),
             "groups": self.groups,
         }
 
@@ -187,11 +259,37 @@ def group_bits(words: Sequence[int], version_b: bool = False) -> list[int]:
     return out
 
 
-def station_groups(pi: int, ps: str, radiotext: str = "", pty: int = 0, tp: bool = False, ta: bool = False) -> list[tuple[int, ...]]:
-    """Groups 0A (name) and 2A (text) of a station."""
+def clock_group(pi: int, moment: datetime, pty: int = 0, tp: bool = False) -> tuple[int, ...]:
+    """Group 4A of a moment that has a time zone, in steps of half an hour."""
+    utc = moment.astimezone(timezone.utc)
+    day = (utc.date() - date(1858, 11, 17)).days
+    offset = int(moment.utcoffset() / timedelta(minutes=30))
+    block_b = 0x4000 | (int(tp) << 10) | (pty << 5) | day >> 15
+    block_c = (day & 0x7FFF) << 1 | utc.hour >> 4
+    return (pi, block_b, block_c, (utc.hour & 0xF) << 12 | utc.minute << 6 | int(offset < 0) << 5 | abs(offset))
+
+
+def station_groups(
+    pi: int,
+    ps: str,
+    radiotext: str = "",
+    pty: int = 0,
+    tp: bool = False,
+    ta: bool = False,
+    ms: bool = False,
+    af_hz: Sequence[int] = (),
+) -> list[tuple[int, ...]]:
+    """Groups 0A (name, and up to seven other frequencies) and 2A (text) of a station."""
     common = (int(tp) << 10) | (pty << 5)
     name = ps.ljust(8)[:8].encode("ascii")
-    groups: list[tuple[int, ...]] = [(pi, common | (int(ta) << 4) | i, 0, name[2 * i] << 8 | name[2 * i + 1]) for i in range(4)]
+    if len(af_hz) > 7:
+        raise ValueError("at most seven other frequencies fit")
+    codes = [224 + len(af_hz), *[(hz - 87_500_000) // 100_000 for hz in af_hz]] if af_hz else []
+    codes += [205] * (8 - len(codes)) if codes else [0] * 8
+    groups: list[tuple[int, ...]] = [
+        (pi, common | (int(ta) << 4) | (int(ms) << 3) | i, codes[2 * i] << 8 | codes[2 * i + 1], name[2 * i] << 8 | name[2 * i + 1])
+        for i in range(4)
+    ]
     if radiotext:
         names, groups = groups, []
         text = radiotext[:64] + ("\r" if len(radiotext) < 64 else "")

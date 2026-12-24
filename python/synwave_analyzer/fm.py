@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import cmath
 import math
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 
@@ -53,6 +54,28 @@ class FmMeasurement:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+class MpxPowerWindow:
+    """MPX power of the latest measured blocks, up to the 60 s over which BS.412 averages.
+
+    A receiver does not hand over blocks without gaps, so this is the mean over what was measured, not over wall-clock time.
+    """
+
+    def __init__(self) -> None:
+        self.blocks: deque[tuple[float, float]] = deque()
+
+    def add(self, duration_s: float, power_dbr: float | None) -> dict:
+        self.blocks.append((duration_s, 0.0 if power_dbr is None else 10.0 ** (power_dbr / 10.0)))
+        covered = sum(d for d, _ in self.blocks)
+        while len(self.blocks) > 1 and covered - self.blocks[0][0] >= BS412_WINDOW_S:
+            covered -= self.blocks.popleft()[0]
+        mean = sum(d * p for d, p in self.blocks) / covered
+        return {
+            "power_dbr": 10.0 * math.log10(mean) if mean > 0.0 else None,
+            "covered_s": covered,
+            "complete": covered >= BS412_WINDOW_S - 1e-6,
+        }
 
 
 def demodulate(samples: Sequence[complex], sample_rate_hz: float) -> list[float]:
