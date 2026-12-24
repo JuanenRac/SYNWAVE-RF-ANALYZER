@@ -2,6 +2,8 @@
 
 Written from ETSI EN 300 401 V2.1.1, transmission mode I. **Nothing here transmits:** the modulator writes a file of IQ samples and opens no radio. Everything has been tried on synthetic files only, never on a real receiver or a real transmitter. Levels are relative and uncalibrated.
 
+To go from a recording back to the multiplex, sub-channel data included, see [IQ2ETI.md](IQ2ETI.md).
+
 ## Make a file
 
 ```bash

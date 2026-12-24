@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- DAB demodulator from IQ samples to ETI(NI), `synwave-iq2eti` (C++, standard library only): transmission mode I from `.cu8`, `.cs8`, `.cs16` or `.cf32` at 2.048 MS/s or from a pipe, with time and frequency synchronisation (frequency error up to 200 kHz, sample clock error followed), Viterbi decoding, equal and unequal error protection and the sub-channels read from the FIC. It gives back the FIC and the sub-channels of the modulated ETI byte for byte. Tried on synthetic recordings only, never on a radio. See `docs/IQ2ETI.md`.
+
+- Bench of the demodulator (`iq2eti.yml`, `tests/chain/`): multiplexes of ODR-DabMux modulated by ODR-DabMod and by the model of SYNWAVE-FPGA, with seeded noise, frequency and clock error, echoes and an interfering carrier, compared byte by byte; dab2eti and eti-cmdline are run on the same recordings.
+
 - The Python measurements use NumPy (new dependency, `numpy>=1.26`, BSD-3-Clause, `docs/THIRD_PARTY.md`): Fourier transforms, filters, FM demodulation, pilot, RDS mixing, spectrum and the DAB synchronisation, demodulation and MER. Same results, checked against the plain Python they replace and against whole reports written by it. On a desktop computer an FM block is measured about 4 times faster and a DAB one about 8 times; not timed on the compute module, and nothing has been tried on real hardware.
 
 ### Changed
