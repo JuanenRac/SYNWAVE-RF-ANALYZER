@@ -116,6 +116,11 @@ class PortableNoiseTest(unittest.TestCase):
                 self.fail(f"{case['name']}: {error}")
 
 
+# A figure this low is the rounding of double precision, not the signal: two FFTs leave it slightly differently.
+ROUNDING_FLOOR_DB = -180.0
+ROUNDING_TOLERANCE_DB = 0.01
+
+
 class ParityTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -157,7 +162,8 @@ class ParityTest(unittest.TestCase):
                 for mine, theirs in ((py.thd_db, cpp["thd_db"]), (py.noise_density_dbfs_per_hz, cpp["noise_density_dbfs_per_hz"])):
                     self.assertEqual(mine is None, theirs is None)
                     if mine is not None:
-                        self.assertAlmostEqual(mine, theirs, delta=DB_TOLERANCE)
+                        floor = max(mine, theirs) < ROUNDING_FLOOR_DB
+                        self.assertAlmostEqual(mine, theirs, delta=ROUNDING_TOLERANCE_DB if floor else DB_TOLERANCE)
                 skipped = ",".join(str(order) for order in py.harmonics_not_evaluated) or "-"
                 self.assertEqual(skipped, cpp["harmonics_not_evaluated"])
                 self.assertEqual(sorted(h.order for h in py.harmonics), sorted(cpp["harmonics"]))
