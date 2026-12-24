@@ -3,12 +3,13 @@
 # Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 # GPL-3.0-or-later - see LICENSE
 # =============================================================================
-"""Low-pass filter (windowed sinc) and filtering with decimation, in plain Python."""
+"""Low-pass filter (windowed sinc) and filtering with decimation."""
 from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from operator import mul
+
+import numpy as np
 
 
 def lowpass(cutoff_hz: float, sample_rate_hz: float, count: int) -> list[float]:
@@ -24,10 +25,14 @@ def lowpass(cutoff_hz: float, sample_rate_hz: float, count: int) -> list[float]:
     return [t / total for t in taps]
 
 
-def decimate(samples: Sequence, taps: Sequence[float], factor: int) -> list:
+def decimate_array(samples: Sequence | np.ndarray, taps: Sequence[float], factor: int) -> np.ndarray:
     """Filter and keep one of every `factor` outputs; only where the filter is wholly inside the block."""
-    if samples and isinstance(samples[0], complex):
-        # Two passes over plain numbers are several times faster than one over complex ones.
-        return list(map(complex, decimate([s.real for s in samples], taps, factor), decimate([s.imag for s in samples], taps, factor)))
-    width = len(taps)
-    return [sum(map(mul, taps, samples[start : start + width])) for start in range(0, len(samples) - width + 1, factor)]
+    values, weights = np.asarray(samples), np.asarray(taps, dtype=np.float64)
+    if len(values) < len(weights):
+        return values[:0]
+    return np.lib.stride_tricks.sliding_window_view(values, len(weights))[::factor] @ weights
+
+
+def decimate(samples: Sequence, taps: Sequence[float], factor: int) -> list:
+    """decimate_array as a list."""
+    return decimate_array(samples, taps, factor).tolist()

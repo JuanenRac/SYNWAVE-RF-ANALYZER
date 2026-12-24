@@ -14,9 +14,10 @@ import cmath
 import math
 from collections.abc import Sequence
 from datetime import date, datetime, time, timedelta, timezone
-from operator import mul
 
-from .filters import decimate, lowpass
+import numpy as np
+
+from .filters import decimate, decimate_array, lowpass
 
 SUBCARRIER_HZ = 57000.0
 BIT_RATE = 1187.5
@@ -38,7 +39,7 @@ def recover_bits(mpx: Sequence[float], sample_rate_hz: float) -> list[int]:
     """Data bits of the RDS subcarrier in a composite signal."""
     factor = int(sample_rate_hz // 16000)
     step = -2j * math.pi * SUBCARRIER_HZ / sample_rate_hz
-    mixed = [v * cmath.exp(step * i) for i, v in enumerate(mpx)]
+    mixed = np.asarray(mpx, dtype=np.float64) * np.exp(step * np.arange(len(mpx)))
     taps = lowpass(2400.0, sample_rate_hz, 32 * factor + 1)
     base = decimate(mixed, taps, factor)
     rate = sample_rate_hz / factor
@@ -61,7 +62,7 @@ def recover_bits(mpx: Sequence[float], sample_rate_hz: float) -> list[int]:
         angle = angles[low] + (angles[high] - angles[low]) * (at - low)
         real.append((z * cmath.exp(-1j * angle)).real)
     shape = [math.sin(2.0 * math.pi * (k + 0.5) / samples_per_bit) for k in range(int(samples_per_bit))]
-    matched = [sum(map(mul, shape, real[n : n + len(shape)])) for n in range(len(real) - len(shape) + 1)]
+    matched = decimate_array(np.asarray(real, dtype=np.float64), shape, 1).tolist()
 
     def value(at: float) -> float:
         low = int(at)
@@ -152,10 +153,10 @@ def subcarrier_deviation(mpx: Sequence[float], sample_rate_hz: float) -> float:
     factor = int(sample_rate_hz // 16000)
     step = -2j * math.pi * SUBCARRIER_HZ / sample_rate_hz
     taps = lowpass(2400.0, sample_rate_hz, 32 * factor + 1)
-    base = decimate([v * cmath.exp(step * i) for i, v in enumerate(mpx)], taps, factor)
+    base = decimate_array(np.asarray(mpx, dtype=np.float64) * np.exp(step * np.arange(len(mpx))), taps, factor)
     edge = 32  # the filter has not filled yet at both ends
-    envelope = sorted(abs(z) for z in base[edge:-edge])
-    return 2.0 * envelope[int(0.999 * (len(envelope) - 1))] if envelope else 0.0
+    envelope = np.sort(np.abs(base[edge:-edge]))
+    return 2.0 * float(envelope[int(0.999 * (len(envelope) - 1))]) if len(envelope) else 0.0
 
 
 def _clock(c: int, d: int, b: int) -> str | None:

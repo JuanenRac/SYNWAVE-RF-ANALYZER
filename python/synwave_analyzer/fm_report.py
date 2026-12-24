@@ -9,12 +9,13 @@ Levels are relative and uncalibrated. Without a carrier there are no FM figures:
 """
 from __future__ import annotations
 
-import cmath
 import math
+
+import numpy as np
 
 from .filters import decimate, lowpass
 from .fm import MAX_DEVIATION_HZ, MIN_SAMPLE_RATE_HZ, analyse, demodulate
-from .measure import fft, hann
+from .measure import hann
 from .rds import RdsData, block_errors, find_groups, recover_bits, subcarrier_deviation
 
 BAND_HZ = (87_400_000.0, 108_100_000.0)
@@ -28,7 +29,7 @@ def to_channel(samples: list[complex], sample_rate_hz: float, offset_hz: float) 
     factor = max(1, int(sample_rate_hz // MIN_SAMPLE_RATE_HZ))
     if offset_hz:
         step = -2j * math.pi * offset_hz / sample_rate_hz
-        samples = [s * cmath.exp(step * i) for i, s in enumerate(samples)]
+        samples = (np.asarray(samples) * np.exp(step * np.arange(len(samples)))).tolist()
     if factor > 1:
         samples = decimate(samples, lowpass(CHANNEL_CUTOFF_HZ, sample_rate_hz, 24 * factor + 1), factor)
     return samples, sample_rate_hz / factor
@@ -42,11 +43,8 @@ def mpx_spectrum(mpx: list[float], sample_rate_hz: float, size: int = 2048, max_
     window = hann(size)
     total = sum(window)
     keep = min(size // 2, int(max_hz * size / sample_rate_hz) + 1)
-    acc = [0.0] * keep
-    for index in range(count):
-        out = fft([v * w for v, w in zip(mpx[index * size : (index + 1) * size], window)])
-        for k in range(keep):
-            acc[k] += abs(out[k]) ** 2
+    pieces = np.asarray(mpx[: count * size], dtype=np.float64).reshape(count, size) * np.asarray(window)
+    acc = (np.abs(np.fft.fft(pieces, axis=1)[:, :keep]) ** 2).sum(axis=0).tolist()
     return {"bin_hz": sample_rate_hz / size, "deviation_hz": [round(2.0 * math.sqrt(p / count) / total, 1) for p in acc]}
 
 
@@ -90,10 +88,10 @@ def fm_report(samples: list[complex], sample_rate_hz: float, offset_hz: float, s
     channel, rate = to_channel(samples, sample_rate_hz, offset_hz)
     if len(channel) < 8192:
         return {"status": "block_too_short"}
-    envelope = [abs(s) for s in channel]
-    mean = sum(envelope) / len(envelope)
-    spread = math.sqrt(sum((e - mean) ** 2 for e in envelope) / len(envelope))
-    if mean <= 0.0 or spread / mean > MAX_ENVELOPE_RATIO or min(envelope) == 0.0:
+    envelope = np.abs(np.asarray(channel))
+    mean = float(envelope.sum() / len(envelope))
+    spread = math.sqrt(float(((envelope - mean) ** 2).sum()) / len(envelope))
+    if mean <= 0.0 or spread / mean > MAX_ENVELOPE_RATIO or float(envelope.min()) == 0.0:
         return {"status": "no_carrier"}
     figures = analyse(channel, rate, simulated=simulated)
     frequency = demodulate(channel, rate)

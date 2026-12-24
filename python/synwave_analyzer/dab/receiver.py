@@ -16,6 +16,8 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+import numpy as np
+
 from ..measure import MeasureError, fft
 from ..spectrum import db, power_spectrum
 from .coding import FIC_PROFILE, bytes_of, decode
@@ -53,14 +55,11 @@ def find_null(samples: Sequence[complex]) -> tuple[int, float]:
     last = min(len(samples) - TNULL - SYMBOLS * TS, TF)
     if last < 0:
         raise NoSignal("the recording is shorter than one transmission frame")
-    running = [0.0]
-    total = 0.0
-    for value in samples[:last + TF]:
-        total += value.real * value.real + value.imag * value.imag
-        running.append(total)
-    start = min(range(last + 1), key=lambda i: running[i + TNULL] - running[i])
-    inside = (running[start + TNULL] - running[start]) / TNULL
-    after = running[min(start + TF, len(running) - 1)] - running[start + TNULL]
+    block = np.asarray(samples[:last + TF], dtype=np.complex128)
+    running = np.concatenate(([0.0], np.cumsum(block.real * block.real + block.imag * block.imag)))
+    start = int(np.argmin(running[TNULL:TNULL + last + 1] - running[:last + 1]))
+    inside = float(running[start + TNULL] - running[start]) / TNULL
+    after = float(running[min(start + TF, len(running) - 1)] - running[start + TNULL])
     after /= min(start + TF, len(running) - 1) - start - TNULL
     if after <= 1e-12:
         raise NoSignal("there is no signal in the recording")
@@ -75,20 +74,16 @@ def _fine_offset(samples: Sequence[complex], start: int) -> float:
     total = 0j
     for symbol in range(1, 17):
         first = start + TNULL + symbol * TS + 64
-        head = samples[first:first + GUARD - 128]
-        tail = samples[first + TU:first + TU + GUARD - 128]
-        total += sum(b * a.conjugate() for a, b in zip(head, tail))
+        head = np.asarray(samples[first:first + GUARD - 128], dtype=np.complex128)
+        tail = np.asarray(samples[first + TU:first + TU + GUARD - 128], dtype=np.complex128)
+        size = min(len(head), len(tail))
+        total += complex((tail[:size] * head[:size].conjugate()).sum())
     return cmath.phase(total) / (2.0 * math.pi)
 
 
-def _derotate(samples: Sequence[complex], first: int, count: int, carriers: float) -> list[complex]:
-    step = cmath.exp(-2j * math.pi * carriers / TU)
-    turn = cmath.exp(-2j * math.pi * carriers * first / TU)
-    out = []
-    for value in samples[first:first + count]:
-        out.append(value * turn)
-        turn *= step
-    return out
+def _derotate(samples: Sequence[complex], first: int, count: int, carriers: float) -> np.ndarray:
+    block = np.asarray(samples[first:first + count], dtype=np.complex128)
+    return block * np.exp(-2j * math.pi * carriers / TU * np.arange(first, first + len(block)))
 
 
 def synchronise(samples: Sequence[complex]) -> Sync:
@@ -100,9 +95,12 @@ def synchronise(samples: Sequence[complex]) -> Sync:
     # Neighbouring carriers compared with each other: the result does not depend on the exact start of the window.
     pairs = [(k, z * previous.conjugate()) for (j, previous), (k, z) in zip(reference, reference[1:]) if k == j + 1]
 
+    carriers_of = np.array([k for k, _ in pairs])
+    wanted = np.array([d for _, d in pairs]).conjugate()
+    received = np.asarray(spectrum)
+
     def agreement(shift: int) -> float:
-        return abs(sum(spectrum[(k + shift) % TU] * spectrum[(k - 1 + shift) % TU].conjugate() * d.conjugate()
-                       for k, d in pairs))
+        return float(abs((received[(carriers_of + shift) % TU] * received[(carriers_of - 1 + shift) % TU].conjugate() * wanted).sum()))
 
     whole = max(range(-MAX_CARRIER_ERROR, MAX_CARRIER_ERROR + 1), key=agreement)
     product = [0j] * TU
@@ -127,15 +125,14 @@ def synchronise(samples: Sequence[complex]) -> Sync:
 def demodulate(samples: Sequence[complex], sync: Sync, start: int) -> list[list[complex]]:
     """The 1536 carriers, in rising k, of the symbols 1 to 76 of the frame whose null symbol begins at `start`."""
     carriers = sync.frequency_offset_hz * TU / SAMPLE_RATE_HZ
-    indices = [k % TU for k, _ in phase_reference()]
+    indices = np.array([k % TU for k, _ in phase_reference()])
     out = []
     for symbol in range(SYMBOLS):
         first = start + TNULL + symbol * TS + GUARD - EARLY
         block = _derotate(samples, first, TU, carriers)
         if len(block) < TU:
             raise NoSignal("the recording ends inside a transmission frame")
-        spectrum = fft(block)
-        out.append([spectrum[i] for i in indices])
+        out.append(np.fft.fft(block)[indices].tolist())
     return out
 
 
@@ -143,12 +140,10 @@ def _turn_and_slope(values: Sequence[complex]) -> tuple[float, float]:
     """Common phase error of a differential symbol, and its change for each carrier (a sampling clock error)."""
     halves = []
     for part in (values[:CARRIERS // 2], values[CARRIERS // 2:]):
-        total = 0j
-        for v in part:
-            size = abs(v)
-            if size:
-                unit = v / size
-                total += unit * unit * unit * unit
+        part = np.asarray(part, dtype=np.complex128)
+        sizes = np.abs(part)
+        unit = part[sizes > 0] / sizes[sizes > 0]
+        total = complex((unit * unit * unit * unit).sum())
         halves.append(cmath.phase(-total) / 4.0)  # the four points to the fourth power are all -1
     return (halves[0] + halves[1]) / 2.0, (halves[1] - halves[0]) / (CARRIERS / 2)
 
@@ -161,14 +156,16 @@ _KS = tuple(range(-CARRIERS // 2, 0)) + tuple(range(1, CARRIERS // 2 + 1))
 def differential(symbols: Sequence[Sequence[complex]]) -> tuple[list[list[complex]], list[list[complex]], float]:
     """(the 75 differential symbols, the symbols with the drift removed, mean common phase step in radians)."""
     out, level, turns = [], [list(symbols[0])], 0.0
-    drift = [1 + 0j] * CARRIERS
+    drift = np.ones(CARRIERS, dtype=np.complex128)
+    ks = np.array(_KS)
     for previous, current in zip(symbols, symbols[1:]):
-        raw = [b * a.conjugate() for a, b in zip(previous, current)]
+        now = np.asarray(current, dtype=np.complex128)
+        raw = now * np.asarray(previous, dtype=np.complex128).conjugate()
         turn, slope = _turn_and_slope(raw)
-        fix = [cmath.exp(-1j * (turn + slope * k)) for k in _KS]
-        out.append([v * f for v, f in zip(raw, fix)])
-        drift = [d * f for d, f in zip(drift, fix)]
-        level.append([v * d for v, d in zip(current, drift)])
+        fix = np.exp(-1j * (turn + slope * ks))
+        out.append((raw * fix).tolist())
+        drift = drift * fix
+        level.append((now * drift).tolist())
         turns += turn
     return out, level, turns / max(1, len(out))
 
@@ -180,17 +177,19 @@ def modulation_error_ratio_db(level: Sequence[Sequence[complex]]) -> float:
     of four points a quarter turn apart. The fourth power gives the phase of the gain and the reference symbol the quarter,
     so a wrong decision counts once and is not carried to the following symbols.
     """
-    signal = error = 0.0
-    for carrier, (_, reference) in enumerate(phase_reference()):
-        values = [s[carrier] * reference.conjugate() * _EIGHTHS[-n % 8] for n, s in enumerate(level)]
-        angle = cmath.phase(sum((v / abs(v)) ** 4 for v in values if v)) / 4.0
-        angle += round((cmath.phase(values[0]) - angle) / (math.pi / 2.0)) * (math.pi / 2.0)
-        back = cmath.exp(-1j * angle)
-        points = [_QUARTERS[round(cmath.phase(v * back) / (math.pi / 2.0)) % 4] for v in values]
-        gain = sum(v * p.conjugate() for v, p in zip(values, points)) / len(values)
-        for v, p in zip(values, points):
-            signal += abs(gain) ** 2
-            error += abs(v - gain * p) ** 2
+    reference = np.array([value for _, value in phase_reference()], dtype=np.complex128)
+    eighths = np.array([_EIGHTHS[-n % 8] for n in range(len(level))])
+    # One row for each symbol, one column for each carrier.
+    values = np.asarray(level, dtype=np.complex128) * reference.conjugate() * eighths[:, None]
+    sizes = np.abs(values)
+    units = np.divide(values, sizes, out=np.zeros_like(values), where=sizes > 0)
+    angle = np.angle((units ** 4).sum(axis=0)) / 4.0
+    angle += np.round((np.angle(values[0]) - angle) / (math.pi / 2.0)) * (math.pi / 2.0)
+    decided = np.round(np.angle(values * np.exp(-1j * angle)) / (math.pi / 2.0)).astype(int) % 4
+    points = np.array(_QUARTERS)[decided]
+    gain = (values * points.conjugate()).sum(axis=0) / len(values)
+    signal = float((np.abs(gain) ** 2).sum() * len(values))
+    error = float((np.abs(values - gain * points) ** 2).sum())
     return db(signal) - db(error)
 
 
@@ -241,7 +240,7 @@ def analyse(samples: Sequence[complex], sample_rate_hz: float, offset_hz: float 
     # What the common phase still turned from one symbol to the next is frequency error left over.
     residual = sum(level_steps) / len(level_steps) / (2.0 * math.pi) * SAMPLE_RATE_HZ / TS
     offset = offset_hz + sync.frequency_offset_hz + residual
-    powers = [sum(abs(s[c]) ** 2 for s in symbols) / len(symbols) for c in range(CARRIERS)]
+    powers = (np.abs(np.asarray(symbols)) ** 2).mean(axis=0).tolist()
     middle = sorted(powers)[CARRIERS // 2]
     spectrum = power_spectrum(samples, sample_rate_hz, 2048 * factor, averages)
     inside = sorted(

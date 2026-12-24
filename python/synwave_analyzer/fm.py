@@ -18,6 +18,8 @@ from collections import deque
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 
+import numpy as np
+
 from .measure import MeasureError, fft, hann
 
 PILOT_HZ = 19000.0
@@ -84,25 +86,27 @@ def demodulate(samples: Sequence[complex], sample_rate_hz: float) -> list[float]
         raise MeasureError(f"the sample rate has to be at least {MIN_SAMPLE_RATE_HZ:.0f} Hz")
     if len(samples) < 2:
         raise MeasureError("at least two samples are needed")
-    if any(not cmath.isfinite(s) or s == 0 for s in samples):
+    values = np.asarray(samples, dtype=np.complex128)
+    if not np.all(np.isfinite(values) & (values != 0)):
         raise MeasureError("a sample is zero or not finite: there is no phase to read")
     scale = sample_rate_hz / (2.0 * math.pi)
-    return [cmath.phase(b * a.conjugate()) * scale for a, b in zip(samples, samples[1:])]
+    return (np.angle(values[1:] * values[:-1].conjugate()) * scale).tolist()
 
 
 def pilot(mpx: Sequence[float], sample_rate_hz: float) -> tuple[float, float | None]:
     """(peak deviation, frequency) of the 19 kHz pilot."""
     size = min(len(mpx), round(PILOT_SEGMENT_S * sample_rate_hz))
-    window = hann(size)
-    weight = sum(window)
+    window = np.asarray(hann(size))
+    weight = window.sum()
     step = -2j * math.pi * PILOT_HZ / sample_rate_hz
-    sums = []
-    for start in range(0, len(mpx) - size + 1, size):
-        sums.append(sum(mpx[start + i] * window[i] * cmath.exp(step * (start + i)) for i in range(size)))
-    amplitude = 2.0 * sum(abs(s) for s in sums) / len(sums) / weight
-    if amplitude < MIN_PILOT_HZ or len(sums) < 2:
+    count = len(mpx) // size
+    pieces = np.asarray(mpx, dtype=np.float64)[: count * size].reshape(count, size)
+    carrier = np.exp(step * np.arange(count * size)).reshape(count, size)
+    sums = (pieces * window * carrier).sum(axis=1)
+    amplitude = float(2.0 * np.abs(sums).sum() / count / weight)
+    if amplitude < MIN_PILOT_HZ or count < 2:
         return amplitude, None
-    turn = cmath.phase(sum(b * a.conjugate() for a, b in zip(sums, sums[1:])))
+    turn = float(np.angle((sums[1:] * sums[:-1].conjugate()).sum()))
     return amplitude, PILOT_HZ + turn * sample_rate_hz / (2.0 * math.pi * size)
 
 
@@ -110,24 +114,25 @@ def analyse(samples: Sequence[complex], sample_rate_hz: float, *, simulated: boo
     frequency = demodulate(samples, sample_rate_hz)
     if len(frequency) < MIN_BLOCK:
         raise MeasureError(f"at least {MIN_BLOCK + 1} samples are needed")
-    offset = sum(frequency) / len(frequency)
-    mpx = [f - offset for f in frequency]
-    peak = max(abs(v) for v in mpx)
+    values = np.asarray(frequency)
+    offset = float(values.sum() / len(values))
+    mpx = values - offset
+    peak = float(np.abs(mpx).max())
 
     n = 1 << (len(mpx).bit_length() - 1)
     window = hann(n)
-    windowed = [v * w for v, w in zip(mpx, window)]
+    windowed = mpx[:n] * np.asarray(window)
     pilot_deviation, pilot_frequency = pilot(mpx, sample_rate_hz)
 
-    spectrum = fft(windowed)
+    spectrum = np.asarray(fft(windowed))
     norm = n * sum(w * w for w in window)
     bin_hz = sample_rate_hz / n
 
     def band_rms(low: float, high: float) -> float:
         first, last = math.ceil(low / bin_hz), math.floor(high / bin_hz)
-        return math.sqrt(sum(2.0 * abs(spectrum[k]) ** 2 / norm for k in range(first, last + 1)))
+        return math.sqrt(float((2.0 * np.abs(spectrum[first : last + 1]) ** 2 / norm).sum()))
 
-    mean_square = sum(v * v for v in mpx) / len(mpx)
+    mean_square = float(np.dot(mpx, mpx) / len(mpx))
     reference = REFERENCE_DEVIATION_HZ ** 2 / 2.0
     duration = len(mpx) / sample_rate_hz
     return FmMeasurement(
