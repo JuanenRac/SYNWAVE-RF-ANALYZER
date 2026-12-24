@@ -39,4 +39,4 @@ What the FIC does not say, or what is not read, is `null`: audio levels, DLS and
 
 ## Speed
 
-Plain Python: making or measuring a few frames of 96 ms takes some seconds. The results are snapshots, not a continuous watch.
+Python with [NumPy](THIRD_PARTY.md): making or measuring a few frames of 96 ms takes about a second on a desktop computer (not timed on the compute module). The results are snapshots, not a continuous watch.

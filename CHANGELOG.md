@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- The Python measurements use NumPy (new dependency, `numpy>=1.26`, BSD-3-Clause, `docs/THIRD_PARTY.md`): Fourier transforms, filters, FM demodulation, pilot, RDS mixing, spectrum and the DAB synchronisation, demodulation and MER. Same results, checked against the plain Python they replace and against whole reports written by it. On a desktop computer an FM block is measured about 4 times faster and a DAB one about 8 times; not timed on the compute module, and nothing has been tried on real hardware.
+
 ## [0.0.3] - FM and DAB measurements
 
 ### Added

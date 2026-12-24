@@ -10,13 +10,12 @@ is not this module's business. Power is mean square against the mean square of a
 """
 from __future__ import annotations
 
-import cmath
 import math
 import statistics
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
-from functools import lru_cache
-from operator import add, mul, sub
+
+import numpy as np
 
 from .config import AnalyzerConfig
 
@@ -28,34 +27,12 @@ class MeasureError(ValueError):
     """The block cannot be measured."""
 
 
-@lru_cache(maxsize=32)
-def _twiddles(size: int) -> list[complex]:
-    return [cmath.exp(-2j * math.pi * k / size) for k in range(size // 2)]
-
-
 def fft(values: Sequence[complex]) -> list[complex]:
-    """Radix-2 FFT; the length has to be a power of two."""
+    """FFT of a block whose length is a power of two."""
     n = len(values)
     if n & (n - 1) or n == 0:
         raise MeasureError("the length has to be a power of two")
-    out = [complex(values[0])]
-    if n > 1:
-        order = [0]
-        while len(order) < n:
-            order = [2 * i for i in order] + [2 * i + 1 for i in order]
-        out = [complex(values[i]) for i in order]
-    size = 2
-    while size <= n:
-        half = size // 2
-        twiddles = _twiddles(size)
-        for start in range(0, n, size):
-            middle = start + half
-            low = out[start:middle]
-            high = list(map(mul, twiddles, out[middle : start + size]))
-            out[start:middle] = map(add, low, high)
-            out[middle : start + size] = map(sub, low, high)
-        size *= 2
-    return out
+    return np.fft.fft(np.asarray(values, dtype=np.complex128)).tolist()
 
 
 def hann(n: int) -> list[float]:

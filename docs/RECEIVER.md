@@ -11,7 +11,7 @@ python -m synwave_analyzer measure demo.cu8
 python -m synwave_analyzer serve --synthetic                   # or --file demo.cu8, or --rtl
 ```
 
-Run them from `python/`, or after `pip install .`.
+Run them from `python/` with NumPy installed, or after `pip install .`, which installs it.
 
 ## Recordings
 
@@ -40,4 +40,4 @@ The API listens on `127.0.0.1`. To listen elsewhere, `token_sha256` has to hold 
 
 ## Speed
 
-The measurements are plain Python. A block of half a second takes a few seconds to measure on a desktop computer, so the results are a sequence of snapshots, not a continuous watch.
+The measurements are Python with [NumPy](THIRD_PARTY.md). A block of half a second takes about a second to measure on a desktop computer (not timed on the compute module), so the results are a sequence of snapshots, not a continuous watch.

@@ -13,7 +13,9 @@ import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 
-from .measure import MeasureError, fft, hann
+import numpy as np
+
+from .measure import MeasureError, hann
 
 FLOOR_DB = -200.0
 
@@ -50,15 +52,16 @@ def power_spectrum(samples: Sequence[complex], sample_rate_hz: float, size: int 
     window = hann(size)
     total = sum(window)
     stride = (len(samples) - size) // max(1, count - 1) if count > 1 else 0
-    acc = [0.0] * size
+    values = np.asarray(samples, dtype=np.complex128)
+    weights = np.asarray(window)
+    acc = np.zeros(size)
     for index in range(count):
         start = index * stride
-        out = fft([s * w for s, w in zip(samples[start : start + size], window)])
-        for k, value in enumerate(out):
-            acc[k] += value.real * value.real + value.imag * value.imag
+        out = np.fft.fft(values[start : start + size] * weights)
+        acc += out.real * out.real + out.imag * out.imag
     scale = 1.0 / (count * total * total)
     half = size // 2
-    power = [acc[(k + half) % size] * scale for k in range(size)]
+    power = (np.roll(acc, -half) * scale).tolist()
     enbw = size * sum(w * w for w in window) / (total * total)
     return Spectrum(-half * sample_rate_hz / size, sample_rate_hz / size, power, enbw, count)
 

@@ -8,7 +8,7 @@ version = "0.0.3"
 description = "Receive-only level, spectrum and FM measurements"
 requires-python = ">=3.11"
 license = "GPL-3.0-or-later"
-dependencies = []
+dependencies = ["numpy>=1.26"]
 
 [tool.setuptools.packages.find]
 where = ["python"]
