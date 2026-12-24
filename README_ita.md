@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnologie | C++20, Python 3.11+ |
 | Destinazione | Linux sul modulo di calcolo |
 | Licenza | GPL-3.0-or-later |
-| Test | 150 (`ctest`, `unittest`) |
+| Test | 182 (`ctest`, `unittest`) |
 
 ## 📡 Che cos'è
 
@@ -64,6 +64,8 @@ I risultati arrivano al server con la loro qualità. La misura non concede mai i
 ## 🔧 Cosa c'è oggi
 
 Un modello di misura su campioni sintetici, in Python e in C++ con gli stessi passi: spettro con finestra di Hann, livello, frequenza, armoniche con distorsione totale e densità di rumore, ogni valore con la sua incertezza dichiarata. Un generatore sintetico con seme e una sorgente di rumore portabile fanno sì che un seme dia lo stesso blocco nei due linguaggi, e un test di parità verifica che coincidano. I parametri sono in un file di configurazione. Con test. In Python demodula anche l'FM e misura il segnale composito su campioni sintetici. Scrive inoltre multiplex DAB in file IQ (non viene trasmesso nulla) e li misura: sincronizzazione, occupazione, maschera di spettro, MER e FIC. Un demodulatore in C++ riporta una registrazione DAB a ETI(NI), provato solo con file sintetici. Le misure usano NumPy. L'analizzatore elenca inoltre i segnali che emergono dal rumore con un rapporto segnale/rumore stimato, mantiene le tracce dei massimi e della media, fornisce la risposta all'impulso e la costellazione DAB, scandisce una banda più larga di quella che il ricevitore vede in una volta e scrive registri CSV; provato solo con segnali sintetici, con livelli relativi e non calibrati.
+
+Misura inoltre la distorsione di un tono di prova, la maschera di emissione FM della FCC 47 CFR 73.317 e la potenza dei canali adiacenti, e offre marcatori, nomi di banda, una scansione via HTTP e uno storico dello spettro su lunghi periodi. La ricezione con HackRF, Airspy o SoapySDR è facoltativa e non è mai stata provata con un apparecchio reale.
 
 ## 📊 Stato del progetto
 
