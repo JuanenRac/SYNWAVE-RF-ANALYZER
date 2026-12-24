@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "ecosystem": "SYNWAVE",
   "name": "SYNWAVE-RF-ANALYZER",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "role": "Measurements on a coupled sample",
   "stack": "C++20, Python 3.11+",
   "technologies": [
@@ -16,7 +16,7 @@
   "hardware_bound": false,
   "family": "Signal chain",
   "parent": "SYNWAVE-CORE",
-  "native_version": "0.0.2",
+  "native_version": "0.0.3",
   "build": "cmake -S . -B build && cmake --build build && ctest --test-dir build",
   "notes": "Measurement models in Python and C++ on synthetic samples: spectrum, level, frequency, harmonics and noise with declared uncertainty. Nothing has run on SYNWAVE hardware."
 }

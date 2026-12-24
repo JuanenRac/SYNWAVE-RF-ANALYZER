@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.3] - FM and DAB measurements
+
 ### Added
 
 - RDS: music or speech, clock time (group 4A), other frequencies, groups per second and block error rate.
