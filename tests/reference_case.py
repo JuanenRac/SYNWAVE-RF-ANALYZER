@@ -25,13 +25,17 @@ def fm_case() -> dict:
     config = settings.load()
     block = synthetic_block(config, count=262144)
     report = Analyzer(config, lambda: block).process(block)
+    # The keys added after that file was written have their own tests (test_base_features.py).
+    del report["signals"], report["channel"]["snr_estimate_db"]
     return json.loads(json.dumps(report))
 
 
 def dab_case() -> dict:
     samples = modulator.modulate(eti.read_stream(pattern.eti_stream(8)))
     samples = modulator.impair(samples, 2048000.0, snr_db=20.0, offset_hz=1200.0, delay=5000)
-    return json.loads(json.dumps(receiver.analyse(samples, 2048000.0)))
+    report = receiver.analyse(samples, 2048000.0)
+    del report["snr_db"], report["impulse_response"], report["constellation"]
+    return json.loads(json.dumps(report))
 
 
 if __name__ == "__main__":

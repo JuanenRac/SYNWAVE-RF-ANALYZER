@@ -26,6 +26,9 @@ The test multiplex has two services whose sub-channels carry a counting pattern,
 | `sync` | first sample of a transmission frame, frames analysed, frequency error in hertz and how far the phase reference symbol stands out |
 | `occupancy` | 99 % occupied bandwidth, active carriers of 1536 and depth of the null symbol |
 | `mer_db` | modulation error ratio, one gain for each carrier; on a very poor signal wrong decisions make it read too well |
+| `snr_db` | signal to noise ratio within the carriers, from the null symbol; `null` when there is no noise to read. Identification of the transmitter (TII), sent in that symbol by real stations, would make it read low |
+| `impulse_response` | level in dB of each path against the strongest one, from `first_us` in steps of `step_us`: echoes and other transmitters of the network |
+| `constellation` | 384 differential symbols of the first frame, `i` and `q`, scaled to a mean size of one |
 | `mask` | worst margin in dB against both out-of-band masks of EN 300 401 clause 15.4 (negative: exceeded), per 4 kHz |
 | `multiplex` | `ensemble`, `capacity`, `subchannels`, `services` and `fic`, with the names of the DAB telemetry of SYNWAVE-CORE |
 

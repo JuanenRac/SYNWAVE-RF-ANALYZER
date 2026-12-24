@@ -19,8 +19,11 @@ import time
 from collections import deque
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
-from . import __version__
+import numpy as np
+
+from . import __version__, logbook
 from .config import ConfigError
 from .dab.receiver import analyse as dab_report
 from .fm import MpxPowerWindow
@@ -29,7 +32,8 @@ from .iq import IqBlock
 from .measure import MeasureError
 from .rds import RdsData
 from .receiver import ReceiverConfig
-from .spectrum import channel, power_spectrum
+from .signals import detect
+from .spectrum import channel, db, power_spectrum
 
 API = "/api/v1/analyzer"
 LEVEL_UNIT = "dBFS"
@@ -57,6 +61,15 @@ class Analyzer:
         self.taken_at = 0.0
         #: Seconds the last block took to capture and measure.
         self.duration = 0.0
+        #: Strongest and mean power of each bin since the tuning last changed, and how many blocks they hold.
+        self.peak_power: np.ndarray | None = None
+        self.sum_power: np.ndarray | None = None
+        self.trace_blocks = 0
+        self.trace_key: tuple = ()
+        #: Power of each bin of the block processed last. Only the acquisition thread touches it.
+        self.last_power: list[float] = []
+        #: CSV file that gets one line for each block; None for none.
+        self.log: Path | str | None = None
 
     def process(self, block: IqBlock) -> dict:
         config = self.config
@@ -78,6 +91,7 @@ class Analyzer:
             dab = {"simulated": block.simulated, **dab_report(block.samples, block.sample_rate_hz, offset)}
         else:
             dab = {"status": "not_a_dab_frequency"}
+        self.last_power = spectrum.power
         return {
             "fm": fm,
             "dab": dab,
@@ -89,6 +103,8 @@ class Analyzer:
             "clipped_fraction": block.clipped_fraction,
             "overload": block.clipped_fraction > 0.001,
             "channel": channel(spectrum, offset, config.channel_width_hz).to_dict(),
+            "signals": detect(spectrum.first_offset_hz + (center or 0.0), spectrum.bin_hz, spectrum.power, spectrum.enbw_bins,
+                              config.detect_threshold_db, config.detect_min_width_hz, absolute=center is not None),
             "spectrum": {
                 "first_offset_hz": spectrum.first_offset_hz,
                 "bin_hz": spectrum.bin_hz,
@@ -105,15 +121,38 @@ class Analyzer:
         except (MeasureError, ConfigError) as error:
             with self.lock:
                 self.error = str(error)
+            self._write_log(None, str(error))
             return False
+        power = np.asarray(self.last_power)
+        key = (result["center_hz"], result["sample_rate_hz"], len(power), result["origin"])
         with self.lock:
+            if key != self.trace_key or self.peak_power is None:
+                self.trace_key, self.peak_power, self.sum_power, self.trace_blocks = key, power, power, 1
+            else:
+                self.peak_power = np.maximum(self.peak_power, power)
+                self.sum_power = self.sum_power + power
+                self.trace_blocks += 1
+            result["spectrum"]["trace_blocks"] = self.trace_blocks
+            result["spectrum"]["max_hold"] = [round(db(p), 2) for p in self.peak_power.tolist()]
+            result["spectrum"]["average"] = [round(db(p), 2) for p in (self.sum_power / self.trace_blocks).tolist()]
             self.sequence += 1
             self.taken_at = self.clock()
             self.duration = self.taken_at - started
             self.latest, self.error = result, None
             self.rows.append({"sequence": self.sequence, "time": self.taken_at, "levels": result["spectrum"]["levels"],
                               "center_hz": result["center_hz"], "simulated": result["simulated"]})
+        self._write_log(result, None)
         return True
+
+    def _write_log(self, result: dict | None, error: str | None) -> None:
+        if self.log is None:
+            return
+        try:
+            logbook.append(self.log, self.clock(), result, error)
+        except OSError as failure:
+            # The measuring goes on; the answers say that the log is not being written.
+            with self.lock:
+                self.error = f"the log cannot be written: {failure.strerror}"
 
     def run(self, stop: threading.Event) -> None:
         while not stop.is_set():
@@ -144,7 +183,7 @@ class Analyzer:
             if path == "/api/health":
                 return {"status": "ok", "name": "synwave-rf-analyzer", "version": __version__}
             if path == API:
-                extra = ("center_hz", "frequency_hz", "sample_rate_hz", "clipped_fraction", "overload", "channel")
+                extra = ("center_hz", "frequency_hz", "sample_rate_hz", "clipped_fraction", "overload", "channel", "signals")
                 return {**head, "receive_only": True, **{k: None if latest is None else latest[k] for k in extra}}
             if path == API + "/spectrum":
                 data = None if latest is None else {"center_hz": latest["center_hz"], **latest["spectrum"]}
