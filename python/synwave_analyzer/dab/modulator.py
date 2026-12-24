@@ -5,7 +5,8 @@
 # =============================================================================
 """Turns ETI(NI) frames into the complex samples of DAB transmission mode I (EN 300 401 clause 14).
 
-The samples go to a file and nowhere else: no radio is opened. Transmitter identification (TII) is not generated.
+The samples go to a file and nowhere else: no radio is opened. Transmitter identification (TII) is put in the null symbol
+of every other transmission frame when transmitters are named; it is only ever simulated here.
 The time interleaver runs around the whole input, so the recording can be played in a loop.
 """
 from __future__ import annotations
@@ -15,6 +16,7 @@ import random
 from collections.abc import Sequence
 
 from ..measure import MeasureError, fft
+from . import tii as identification
 from .coding import FIC_PROFILE, bits_of, encode
 from .eti import EtiFrame
 from .tables import (
@@ -89,7 +91,26 @@ def carrier_values(blocks: Sequence[Sequence[int]]) -> list[list[complex]]:
     return out
 
 
-def ofdm(symbols: Sequence[Sequence[complex]], oversample: int = 1, window: int = 64) -> list[complex]:
+def tii_values(transmitters: Sequence[tuple[int, int, float, float]]) -> list[complex]:
+    """The null symbol of a frame with TII, as the TU values of the Fourier transform.
+
+    Each transmitter is (main id, sub id, level in dB, delay in microseconds).
+    """
+    z = [0j] * TU
+    for main, sub, level_db, delay_us in transmitters:
+        try:
+            symbol = identification.symbol(main, sub)
+        except ValueError as error:
+            raise MeasureError(str(error)) from error
+        gain = 10.0 ** (level_db / 20.0)
+        for k, value in symbol.items():
+            turn = -2.0 * math.pi * k * 1000.0 * delay_us * 1e-6
+            z[k % TU] += value * gain * complex(math.cos(turn), math.sin(turn))
+    return z
+
+
+def ofdm(symbols: Sequence[Sequence[complex]], oversample: int = 1, window: int = 64,
+         null: Sequence[complex] | None = None) -> list[complex]:
     """The null symbol and the OFDM symbols of one transmission frame at `oversample` times 2.048 MS/s.
 
     `window` is the length, at 2.048 MS/s, of the raised cosine that joins one symbol to the next inside the guard
@@ -103,6 +124,17 @@ def ofdm(symbols: Sequence[Sequence[complex]], oversample: int = 1, window: int 
     ramp = [0.5 - 0.5 * math.cos(math.pi * (i + 0.5) / taper) for i in range(taper)]
     scale = RMS / math.sqrt(CARRIERS)
     out = [0j] * (TF * oversample)
+    if null is not None:
+        spectrum = [0j] * size
+        spectrum[:TU // 2] = null[:TU // 2]
+        spectrum[size - TU // 2:] = null[TU // 2:]
+        useful = [value.conjugate() * scale for value in fft([v.conjugate() for v in spectrum])]
+        length = TNULL * oversample
+        # Periodic over the whole null symbol, so that its last TU samples are one period from the start.
+        for i in range(length):
+            edge = min(i, length - 1 - i)
+            weight = ramp[edge] if edge < taper else 1.0
+            out[i] += useful[(i - (length - size)) % size] * weight
     at = TNULL * oversample
     for z in symbols:
         spectrum = [0j] * size
@@ -119,8 +151,13 @@ def ofdm(symbols: Sequence[Sequence[complex]], oversample: int = 1, window: int 
     return out
 
 
-def modulate(frames: Sequence[EtiFrame], oversample: int = 1, window: int = 64) -> list[complex]:
-    """Whole transmission frames from the ETI frames, starting at the first whose phase is a multiple of four."""
+def modulate(frames: Sequence[EtiFrame], oversample: int = 1, window: int = 64,
+             transmitters: Sequence[tuple[int, int, float, float]] = ()) -> list[complex]:
+    """Whole transmission frames from the ETI frames, starting at the first whose phase is a multiple of four.
+
+    With `transmitters` (see tii_values) the frames that start at frame phase 0 carry their TII in the null symbol.
+    """
+    null = tii_values(transmitters) if transmitters else None
     start = next((i for i, f in enumerate(frames) if f.phase % CIFS_PER_FRAME == 0), None)
     count = 0 if start is None else (len(frames) - start) // CIFS_PER_FRAME
     if not count:
@@ -133,17 +170,25 @@ def modulate(frames: Sequence[EtiFrame], oversample: int = 1, window: int = 64) 
         blocks = symbol_bits(usable[part], cifs[part])
         if len(blocks) != SYMBOLS - 1:
             raise MeasureError("internal: a transmission frame has 75 data symbols")
-        out += ofdm(carrier_values(blocks), oversample, window)
+        out += ofdm(carrier_values(blocks), oversample, window, null if usable[first].phase % 8 == 0 else None)
     return out
 
 
 def impair(samples: Sequence[complex], sample_rate_hz: float, snr_db: float | None = None, offset_hz: float = 0.0,
-           delay: int = 0, seed: int = 1) -> list[complex]:
-    """SIMULATED faults for trying the measurements: a frequency error, a late start and white noise.
+           delay: int = 0, seed: int = 1, echo: tuple[int, float] | None = None,
+           distortion: float = 0.0) -> list[complex]:
+    """SIMULATED faults for trying the measurements: distortion, a second path, a frequency error, a late start and white noise.
 
     `snr_db` is the signal to noise ratio within the 1.536 MHz of the multiplex.
     """
     out = list(samples)
+    if distortion:
+        # Third order non-linearity, as of a driven amplifier: it raises the shoulders of the spectrum.
+        out = [v * (1.0 - distortion * min(abs(v) ** 2 / (RMS * RMS), 6.0)) for v in out]
+    if echo is not None:
+        # A second path: (delay in samples, level in dB against the first).
+        late, gain = echo[0], 10.0 ** (echo[1] / 20.0)
+        out = [v + gain * out[n - late] for n, v in enumerate(out)]
     if delay:
         out = out[-delay % len(out):] + out[:-delay % len(out)]
     if offset_hz:

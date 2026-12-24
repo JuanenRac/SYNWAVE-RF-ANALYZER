@@ -63,6 +63,17 @@ class ReceiverConfig:
     markers_hz: list[float] = field(default_factory=list)
     #: De-emphasis of the demodulated audio: 50 in Europe, 75 in the Americas, 0 for none.
     audio_deemphasis_us: float = 50.0
+    #: The parts of a report that can be switched off (also at run time, see the service).
+    dab_tii: bool = True
+    dab_constellation: bool = True
+    dab_impulse_response: bool = True
+    dab_mask: bool = True
+    dab_mask_trace: bool = True
+    fm_mask: bool = True
+    #: Whether a client may put SIMULATED faults in the synthetic signal; never anything on a received one.
+    simulation_faults: bool = True
+    #: A recording that `serve --synthetic` plays instead of the synthetic signal; empty for none.
+    replay_file: str = ""
 
     def __post_init__(self) -> None:
         def need(ok: bool, name: str) -> None:
@@ -124,6 +135,10 @@ def parse(raw: object) -> ReceiverConfig:
             if kind == "int" and int(value) != value:
                 raise ConfigError(f"{name} has to be a whole number")
             values[name] = int(value) if kind == "int" else float(value)
+        elif kind == "bool":
+            if not isinstance(value, bool):
+                raise ConfigError(f"{name} has to be true or false")
+            values[name] = value
         elif kind == "str":
             if not isinstance(value, str):
                 raise ConfigError(f"{name} has to be a text")

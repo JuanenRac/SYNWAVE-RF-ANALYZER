@@ -20,6 +20,7 @@ import numpy as np
 
 from ..measure import MeasureError, fft
 from ..spectrum import db, power_spectrum
+from . import tii
 from .coding import FIC_PROFILE, bytes_of, decode
 from .fic import FIB_BYTES, Multiplex
 from .mask import mask_report
@@ -32,6 +33,8 @@ from .tables import (
 EARLY = 48
 #: Largest frequency error looked for, in carriers of 1 kHz.
 MAX_CARRIER_ERROR = 40
+#: An echo this much later than the strongest path, or later, is outside the guard interval.
+OUTSIDE_GUARD = GUARD + 4
 #: Samples of the impulse response given before and after the strongest path (the guard interval is 504).
 IMPULSE_EARLY = 128
 IMPULSE_LATE = 640
@@ -201,14 +204,43 @@ def modulation_error_ratio_db(level: Sequence[Sequence[complex]]) -> float:
     return db(signal) - db(error)
 
 
-def null_noise(samples: Sequence[complex], sync: Sync, start: int) -> float:
-    """Mean power on the carriers during the null symbol of the frame beginning at `start`: what is not the multiplex."""
+def null_carriers(samples: Sequence[complex], sync: Sync, start: int, first: int) -> np.ndarray:
+    """The 1536 carriers, in rising k, of TU samples from `first` of the null symbol of the frame beginning at `start`."""
     carriers = sync.frequency_offset_hz * TU / SAMPLE_RATE_HZ
-    block = _derotate(samples, start + (TNULL - TU) // 2, TU, carriers)
+    block = _derotate(samples, start + first, TU, carriers)
     if len(block) < TU:
         raise NoSignal("the recording ends inside a transmission frame")
     indices = np.array([k % TU for k, _ in phase_reference()])
-    return float((np.abs(np.fft.fft(block)[indices]) ** 2).mean())
+    return np.fft.fft(block)[indices]
+
+
+def identification(samples: Sequence[complex], sync: Sync) -> dict:
+    """The TII of the null symbols the block holds whole (only every other frame carries it)."""
+    first = TNULL - TU - EARLY
+    nulls = []
+    start = sync.start
+    while len(nulls) < 4 and start + TNULL <= len(samples):
+        nulls.append(null_carriers(samples, sync, start, first))
+        start += TF
+    if not nulls:
+        return {"null_symbols": 0, "transmitters": None}
+    found = tii.detect(max(nulls, key=lambda v: float((np.abs(v) ** 2).sum())), EARLY * 1e6 / SAMPLE_RATE_HZ)
+    # One null symbol without TII says nothing: it may be the frame that never has it.
+    return {"null_symbols": len(nulls), "transmitters": found if found or len(nulls) > 1 else None}
+
+
+def null_noise(samples: Sequence[complex], sync: Sync, start: int, identified: Sequence[dict] = ()) -> float:
+    """Mean power on the carriers during the null symbol of the frame beginning at `start`: what is not the multiplex.
+
+    The carriers of the identified transmitters are left out.
+    """
+    power = np.abs(null_carriers(samples, sync, start, (TNULL - TU) // 2)) ** 2
+    keep = np.ones(CARRIERS, dtype=bool)
+    for item in identified:
+        if item["main_id"] is not None:
+            for k in tii.carriers(item["main_id"], item["sub_id"]):
+                keep[[tii.index_of(k), tii.index_of(k + 1)]] = False
+    return float(power[keep].mean())
 
 
 def constellation(steps: Sequence[Sequence[complex]], points: int = CONSTELLATION_POINTS) -> dict:
@@ -236,9 +268,17 @@ def decode_fic(steps: Sequence[Sequence[complex]], multiplex: Multiplex) -> None
             multiplex.feed(data[at:at + FIB_BYTES])
 
 
+#: The parts of a report that can be switched off.
+FEATURES = ("dab_tii", "dab_constellation", "dab_impulse_response", "dab_mask", "dab_mask_trace")
+
+
 def analyse(samples: Sequence[complex], sample_rate_hz: float, offset_hz: float = 0.0, max_frames: int = 2,
-            averages: int = 128) -> dict:
-    """The report of a block. `offset_hz` is where the multiplex is expected, from the tuned frequency."""
+            averages: int = 128, features: dict | None = None) -> dict:
+    """The report of a block. `offset_hz` is where the multiplex is expected, from the tuned frequency.
+
+    A part switched off in `features` (FEATURES) is null.
+    """
+    on = {name: (features or {}).get(name, True) for name in FEATURES}
     if max_frames < 1:
         raise MeasureError("at least one frame has to be looked at")
     if sample_rate_hz not in (SAMPLE_RATE_HZ, 2 * SAMPLE_RATE_HZ, 4 * SAMPLE_RATE_HZ):
@@ -252,15 +292,17 @@ def analyse(samples: Sequence[complex], sample_rate_hz: float, offset_hz: float 
     base = moved[::factor]
     try:
         sync = synchronise(base)
+        identified = identification(base, sync) if on["dab_tii"] else None
+        named = identified["transmitters"] or [] if identified else []
         multiplex = Multiplex()
         ratios, start, level_steps = [], sync.start, []
         noise, signal, points = [], [], None
         while len(ratios) < max_frames and start + TNULL + SYMBOLS * TS <= len(base) + EARLY:
             symbols = demodulate(base, sync, start)
-            noise.append(null_noise(base, sync, start))
+            noise.append(null_noise(base, sync, start, named))
             signal.append(float((np.abs(np.asarray(symbols)) ** 2).mean()))
             steps, level, turn = differential(symbols)
-            if points is None:
+            if points is None and on["dab_constellation"]:
                 points = constellation(steps)
             ratios.append(modulation_error_ratio_db(level))
             level_steps.append(turn)
@@ -308,8 +350,11 @@ def analyse(samples: Sequence[complex], sample_rate_hz: float, offset_hz: float 
         "mer_db": round(sum(ratios) / len(ratios), 2),
         "snr_db": snr,
         "impulse_response": {"step_us": 1e6 / SAMPLE_RATE_HZ, "first_us": -IMPULSE_EARLY * 1e6 / SAMPLE_RATE_HZ,
-                             "level_db": list(sync.impulse_db)},
+                             "guard_us": GUARD * 1e6 / SAMPLE_RATE_HZ,
+                             "outside_guard_db": max(sync.impulse_db[IMPULSE_EARLY + OUTSIDE_GUARD:]),
+                             "level_db": list(sync.impulse_db)} if on["dab_impulse_response"] else None,
         "constellation": points,
-        "mask": mask_report(spectrum, offset),
+        "tii": identified,
+        "mask": mask_report(spectrum, offset, on["dab_mask_trace"]) if on["dab_mask"] else None,
         "multiplex": multiplex.document(),
     }

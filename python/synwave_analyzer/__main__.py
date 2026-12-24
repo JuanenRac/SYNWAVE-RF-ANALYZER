@@ -28,21 +28,23 @@ from . import sweep as sweeping
 from .config import ConfigError
 from .dab import eti, modulator, pattern, tables
 from .measure import MeasureError
-from .scene import synthetic_block
+from .scene import Scene, synthetic_block
 from .service import Analyzer, Source, make_server
 from .survey import SpectrumHistory
 
 
-def synthetic_tuner(station_hz: int):
-    """The source of a SYNTHETIC station that stays at `station_hz` while the receiver is tuned around it."""
+def synthetic_tuner(scene: Scene | int):
+    """The source of the SYNTHETIC stations of `scene` (or of a scene with one at that frequency), which stay where they are
+    while the receiver is tuned around them."""
+    if isinstance(scene, int):
+        scene = Scene(scene)
 
     def tune(config: receiver.ReceiverConfig) -> Source:
         made: list = []
 
         def read() -> iq.IqBlock:
             if not made:
-                made.append(synthetic_block(replace(config, frequency_hz=station_hz),
-                                            center_hz=config.frequency_hz + config.tune_offset_hz))
+                made.append(scene.block(config))
             return made[0]
 
         return read
@@ -93,7 +95,13 @@ def dab_synth(args: argparse.Namespace) -> None:
     except eti.EtiError as error:
         raise MeasureError(f"ETI: {error}") from error
     rate = float(tables.SAMPLE_RATE_HZ * args.oversample)
-    samples = modulator.modulate(frames, args.oversample, args.window)
+    transmitters = []
+    for text in args.tii:
+        main_id, _, sub_id = text.partition(":")
+        if not (main_id.isdigit() and sub_id.isdigit()):
+            raise MeasureError("--tii is MAIN:SUB, two whole numbers")
+        transmitters.append((int(main_id), int(sub_id), 0.0, 0.0))
+    samples = modulator.modulate(frames, args.oversample, args.window, transmitters)
     samples = modulator.impair(samples, rate, args.snr, args.offset_hz, args.delay)
     center = DAB_CENTER_HZ if args.frequency is None else round(args.frequency)
     iq.write_file(args.out, iq.encode(samples, iq.format_of(Path(args.out))), rate, center, "synthetic")
@@ -118,6 +126,8 @@ def parser() -> argparse.ArgumentParser:
     dab.add_argument("--snr", type=float, help="add simulated noise, in dB within the multiplex")
     dab.add_argument("--offset-hz", type=float, default=0.0, help="add a simulated frequency error")
     dab.add_argument("--delay", type=int, default=0, help="start the recording this many samples late")
+    dab.add_argument("--tii", action="append", default=[], metavar="MAIN:SUB",
+                     help="simulate the identification of a transmitter (main 0-69, sub 0-23); may be repeated")
     band = commands.add_parser("sweep", help="measure a band wider than the receiver sees at once")
     band.add_argument("out", help="CSV file to write")
     band.add_argument("--start", type=float, required=True, help="first frequency, in hertz")
@@ -197,26 +207,26 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"level_unit": "dBFS", "calibrated": False,
                               **survey.occupancy(args.directory, config.detect_threshold_db, config.detect_min_width_hz)}, indent=2))
         else:
-            tuner, sweeper = None, None
+            tuner, sweeper, scene = None, None, None
             if device is not None:
                 tuner = device_tuner
                 read = tuner(config)
 
                 def sweeper(settings: receiver.ReceiverConfig, center: float) -> iq.IqBlock:
                     return sources.capture(replace(settings, frequency_hz=round(center)))
-            elif args.file:
-                read = file_source(args.file, config)
+            elif args.file or config.replay_file:
+                read = file_source(args.file or config.replay_file, config)
             else:
-                tuner = synthetic_tuner(config.frequency_hz)
+                scene = Scene(config.frequency_hz)
+                tuner = synthetic_tuner(scene)
                 read = tuner(config)
-                station = config.frequency_hz
 
                 def sweeper(settings: receiver.ReceiverConfig, center: float) -> iq.IqBlock:
-                    return synthetic_block(replace(settings, frequency_hz=station), center_hz=center)
+                    return scene.block(settings, center)
 
             if args.no_tuning:
                 tuner, sweeper = None, None
-            analyzer = Analyzer(config, read, tuner=tuner, sweeper=sweeper)
+            analyzer = Analyzer(config, read, tuner=tuner, sweeper=sweeper, scene=scene)
             if args.history:
                 if args.history_seconds <= 0 or args.history_days < 0:
                     raise ConfigError("--history-seconds has to be positive and --history-days not negative")

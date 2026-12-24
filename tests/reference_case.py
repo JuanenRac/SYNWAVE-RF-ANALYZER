@@ -36,7 +36,8 @@ def dab_case() -> dict:
     samples = modulator.modulate(eti.read_stream(pattern.eti_stream(8)))
     samples = modulator.impair(samples, 2048000.0, snr_db=20.0, offset_hz=1200.0, delay=5000)
     report = receiver.analyse(samples, 2048000.0)
-    del report["snr_db"], report["impulse_response"], report["constellation"]
+    del report["snr_db"], report["impulse_response"], report["constellation"], report["tii"]
+    del report["mask"]["trace"], report["mask"]["limits"]
     return json.loads(json.dumps(report))
 
 

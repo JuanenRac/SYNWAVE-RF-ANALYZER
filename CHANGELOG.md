@@ -6,6 +6,11 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- Transmitter identification (TII, EN 300 401 clause 14.8): the DAB report lists the transmitters with main and sub identifier, level and delay; `dab-synth --tii` puts it in a SIMULATED recording.
+- The DAB and FM reports carry the measured curve and the limits of their spectrum masks, to draw them; the DAB impulse response says the guard interval and the strongest path beyond it.
+- `serve --synthetic` holds a simulated FM station and a simulated DAB multiplex at once, and takes simulated faults (`POST /api/v1/analyzer/options`); tuning to band III takes the width DAB needs.
+- Each part of the report (TII, constellation, impulse response, masks) has a switch, in the settings and at run time.
+- `replay_file` in the settings: the service of the simulation plays a recording instead.
 - Distortion (THD and THD+N) of a test tone in the demodulated FM audio, with de-emphasis; no figure for programme or silence.
 - FM emission mask of FCC 47 CFR 73.317 with a verdict for each zone; a zone the receiver cannot see gets no verdict.
 - Power of the adjacent channels.
