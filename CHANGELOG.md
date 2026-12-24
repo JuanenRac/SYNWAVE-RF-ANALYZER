@@ -25,6 +25,7 @@ All of it is tried on synthetic signals only; levels stay relative and uncalibra
 ### Changed
 
 - Project manifest: `evidence` is now `simulator`, from `tests/test_receiver_service.py` (the receiver service on a simulated signal, `unittest`). The maturity does not change; nothing has run on hardware.
+- README (eight languages) and architecture page: the demodulator from IQ samples to ETI, the signal list, traces, echoes, constellation, sweep and log, and the number of automated tests.
 
 ## [0.0.3] - FM and DAB measurements
 

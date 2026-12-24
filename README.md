@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Stack | C++20, Python 3.11+ |
 | Target | Linux on the compute module |
 | License | GPL-3.0-or-later |
-| Tests | 133 (`ctest`, `unittest`) |
+| Tests | 150 (`ctest`, `unittest`) |
 
 ## 📡 What it is
 
@@ -63,7 +63,7 @@ Results travel to the server with their quality. Measuring never grants permissi
 
 ## 🔧 What is here today
 
-A measurement model on synthetic samples, in Python and in C++ with the same steps: spectrum with a Hann window, level, frequency, harmonics with total distortion and noise density, each figure with its declared uncertainty. A seeded synthetic generator and a portable noise source make one seed give the same block in both languages, and a parity test checks that they agree. Parameters live in a configuration file. Tests included. In Python it also demodulates FM and measures the composite on synthetic samples. It also writes DAB multiplexes to IQ files (nothing is transmitted) and measures them: synchronisation, occupancy, spectrum mask, MER and the FIC. The measurements use NumPy.
+A measurement model on synthetic samples, in Python and in C++ with the same steps: spectrum with a Hann window, level, frequency, harmonics with total distortion and noise density, each figure with its declared uncertainty. A seeded synthetic generator and a portable noise source make one seed give the same block in both languages, and a parity test checks that they agree. Parameters live in a configuration file. Tests included. In Python it also demodulates FM and measures the composite on synthetic samples. It also writes DAB multiplexes to IQ files (nothing is transmitted) and measures them: synchronisation, occupancy, spectrum mask, MER and the FIC. A C++ demodulator turns a DAB recording back into ETI(NI), tried on synthetic files only. The measurements use NumPy. The analyzer also lists the signals that stand out of the noise floor with an estimated signal to noise ratio, keeps max hold and average traces, gives the DAB impulse response and constellation, sweeps a band wider than the receiver sees at once and writes CSV logs; tried on synthetic signals only, with relative, uncalibrated levels.
 
 ## 📊 Project status
 
