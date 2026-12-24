@@ -10,7 +10,7 @@ The names are those of the DAB telemetry of SYNWAVE-CORE; what a receiver cannot
 from __future__ import annotations
 
 from .eti import crc16
-from .tables import CAPACITY_UNITS, eep_bitrate_kbps
+from .tables import CAPACITY_UNITS, UEP_TABLE, eep_bitrate_kbps
 
 FIB_BYTES = 32
 _CODECS = {0: "DAB_MP2", 63: "DAB_PLUS"}  # audio service component types of ETSI TS 101 756, table 2a
@@ -74,10 +74,11 @@ class Multiplex:
                         "bitrate_kbps": eep_bitrate_kbps(size, option, level),
                         "protection": {"profile": {0: "EEP_A", 1: "EEP_B"}.get(option), "level": level}}
                     at += 4
-                else:  # short form, unequal error protection: its table is not read here
+                else:  # short form, unequal error protection; with the table switch set the index is of a table not defined
+                    bitrate, level, size = (None, None, None) if first & 0x40 else UEP_TABLE[first & 0x3F]
                     self.subchannels[ident] = {
-                        "id": ident, "start_cu": start, "size_cu": None, "bitrate_kbps": None,
-                        "protection": {"profile": "UEP", "level": None}}
+                        "id": ident, "start_cu": start, "size_cu": size, "bitrate_kbps": bitrate,
+                        "protection": {"profile": "UEP", "level": level}}
                     at += 3
         elif extension == 2:
             while at < len(body):

@@ -133,6 +133,19 @@ class ServiceTest(unittest.TestCase):
         self.assertAlmostEqual(fm["pilot_frequency_hz"], 19000.0, delta=0.5)
         self.assertAlmostEqual(fm["carrier_offset_hz"], 0.0, delta=100.0)
         self.assertGreater(fm["rds_band_rms_hz"], 1000.0)
+        self.assertAlmostEqual(fm["rds_deviation_hz"], 3000.0, delta=600.0)
+        self.assertEqual((fm["bs412"]["covered_s"], fm["bs412"]["complete"]), (fm["duration_s"], False))
+        self.assertLess(fm["rds"]["block_error_rate"], 0.2)
+        self.assertGreater(fm["rds"]["groups_per_second"], 5.0)
+        # The names of fm-telemetry.schema.json of SYNWAVE-CORE.
+        mpx, rds = fm["telemetry"]["mpx"], fm["telemetry"]["rds"]
+        self.assertEqual(sorted(mpx), ["deviation_peak_hz", "pilot_deviation_hz", "pilot_frequency_hz", "power_dbr",
+                                       "rds_deviation_hz", "spectrum"])
+        self.assertEqual(sorted(rds), ["af_hz", "block_error_rate", "ct", "enabled", "groups_per_second", "ms", "pi", "ps",
+                                       "pty", "rt", "ta", "tp"])
+        self.assertEqual((rds["pi"], rds["enabled"]), ("F201", None))
+        self.assertEqual(sorted(mpx["spectrum"]), ["level_db", "start_hz", "step_hz"])
+        self.assertTrue(all(-200.0 <= v <= 40.0 for v in mpx["spectrum"]["level_db"]))
         blocks.clear()
         now[0] += 5.0
         self.assertFalse(analyzer.step())

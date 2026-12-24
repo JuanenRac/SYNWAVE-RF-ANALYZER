@@ -6,6 +6,9 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- RDS: music or speech, clock time (group 4A), other frequencies, groups per second and block error rate.
+- FM: peak deviation of the RDS subcarrier, MPX power over the latest measured blocks up to 60 s (`bs412`), and a `telemetry` object with the `mpx` and `rds` names of the FM telemetry of SYNWAVE-CORE. Tried on synthetic samples only.
+- DAB: sub-channels with unequal error protection are read from the FIC with their size, bit rate and level, so the used capacity is given for them too.
 - README (eight languages) and architecture page: the DAB modulator and measurements under what is here today and the number of automated tests.
 - DAB modulator to an IQ file (`dab-synth`, `dab/modulator.py`): transmission mode I from an ETI(NI) file, or from a built-in simulated test multiplex, with simulated noise, frequency error and late start. It only writes files, always marked as synthetic; nothing is transmitted.
 - DAB measurements of a recording (`dab/receiver.py`): synchronisation and frequency error, occupied bandwidth, active carriers, null symbol depth, MER, the spectrum mask of EN 300 401 and the multiplex read from the FIC with the names of the DAB telemetry of SYNWAVE-CORE. In `measure`, in `GET /api/v1/analyzer/dab` and with `dab_receiver.json`. Tried on synthetic files only. See `docs/DAB.md`.

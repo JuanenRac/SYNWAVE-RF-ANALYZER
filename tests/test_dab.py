@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
 
 from synwave_analyzer import iq, receiver as settings  # noqa: E402
 from synwave_analyzer.__main__ import main  # noqa: E402
-from synwave_analyzer.dab import coding, eti, mask, modulator, pattern, receiver, tables  # noqa: E402
+from synwave_analyzer.dab import coding, eti, fic, mask, modulator, pattern, receiver, tables  # noqa: E402
 from synwave_analyzer.measure import MeasureError  # noqa: E402
 from synwave_analyzer.service import Analyzer  # noqa: E402
 
@@ -59,6 +59,22 @@ class StandardFactsTest(unittest.TestCase):
         self.assertEqual(tables.TF, 196608)
         self.assertEqual(len(CLEAN), 2 * tables.TF)
         self.assertEqual(max(abs(v) for v in CLEAN[64:tables.TNULL - 64]), 0.0)
+
+
+class ShortFormTest(unittest.TestCase):
+    def test_unequal_protection_is_read_from_table_8(self):
+        self.assertEqual(len(tables.UEP_TABLE), 64)
+        self.assertEqual((tables.UEP_TABLE[0], tables.UEP_TABLE[35], tables.UEP_TABLE[63]), ((32, 5, 16), (128, 3, 96), (384, 1, 416)))
+        # FIG 0/1 as SYNWAVE-MUX writes it: sub-channel 2 short form index 35, 3 long form, 4 short form index 0.
+        fig = bytes((0x0B, 0x01, 0x08, 0x00, 35, 0x0C, 96, 0x94, 42, 0x10, 138, 0))
+        body = (fig + b"\xff").ljust(30, b"\x00")
+        multiplex = fic.Multiplex()
+        multiplex.feed(body + eti.crc16(body).to_bytes(2, "big"))
+        document = multiplex.document()
+        self.assertEqual([(c["id"], c["start_cu"], c["size_cu"], c["bitrate_kbps"], c["protection"]["profile"],
+                           c["protection"]["level"]) for c in document["subchannels"]],
+                         [(2, 0, 96, 128, "UEP", 3), (3, 96, 42, 64, "EEP_B", 2), (4, 138, 16, 32, "UEP", 5)])
+        self.assertEqual(document["capacity"]["used_cu"], 154)
 
 
 class CodingTest(unittest.TestCase):

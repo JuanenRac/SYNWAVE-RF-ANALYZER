@@ -29,7 +29,7 @@ The test multiplex has two services whose sub-channels carry a counting pattern,
 | `mask` | worst margin in dB against both out-of-band masks of EN 300 401 clause 15.4 (negative: exceeded), per 4 kHz |
 | `multiplex` | `ensemble`, `capacity`, `subchannels`, `services` and `fic`, with the names of the DAB telemetry of SYNWAVE-CORE |
 
-What the FIC does not say, or what is not read, is `null`: audio levels, DLS and slideshow are never filled. A sub-channel with unequal error protection is listed without its size and bit rate, because that table is not read.
+What the FIC does not say, or what is not read, is `null`: audio levels, DLS and slideshow are never filled. A sub-channel with unequal error protection (DAB with MPEG Layer II) is read with its size, bit rate and level from table 8; the modulator still refuses it.
 
 ## Limits of the spectrum mask
 
