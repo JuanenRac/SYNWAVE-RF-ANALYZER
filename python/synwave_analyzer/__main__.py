@@ -9,6 +9,7 @@
     python -m synwave_analyzer capture out.cu8 --frequency 98.0e6
     python -m synwave_analyzer measure out.cu8
     python -m synwave_analyzer serve --rtl | --file out.cu8 | --synthetic
+    python -m synwave_analyzer dab-synth dab.cu8 [--eti multiplex.eti]   # a DAB file, nothing is transmitted
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from pathlib import Path
 
 from . import iq, receiver
 from .config import ConfigError
+from .dab import eti, modulator, pattern, tables
 from .measure import MeasureError
 from .scene import synthetic_block
 from .service import Analyzer, Source, make_server
@@ -47,6 +49,29 @@ def file_source(path: str, config: receiver.ReceiverConfig) -> Source:
     return read
 
 
+#: Block 12C of band III, where a DAB recording is centred unless --frequency says otherwise.
+DAB_CENTER_HZ = 227_360_000
+
+
+def dab_synth(args: argparse.Namespace) -> None:
+    """A SYNTHETIC recording of a DAB multiplex, from an ETI(NI) file or from the built-in test multiplex."""
+    if args.frames < 1:
+        raise MeasureError("at least one transmission frame is needed")
+    if args.eti:
+        data = Path(args.eti).read_bytes()[: args.frames * tables.CIFS_PER_FRAME * eti.FRAME_BYTES + 3 * eti.FRAME_BYTES]
+    else:
+        data = pattern.eti_stream(args.frames * tables.CIFS_PER_FRAME)
+    try:
+        frames = eti.read_stream(data)
+    except eti.EtiError as error:
+        raise MeasureError(f"ETI: {error}") from error
+    rate = float(tables.SAMPLE_RATE_HZ * args.oversample)
+    samples = modulator.modulate(frames, args.oversample, args.window)
+    samples = modulator.impair(samples, rate, args.snr, args.offset_hz, args.delay)
+    center = DAB_CENTER_HZ if args.frequency is None else round(args.frequency)
+    iq.write_file(args.out, iq.encode(samples, iq.format_of(Path(args.out))), rate, center, "synthetic")
+
+
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(prog="synwave_analyzer", description="Receive-only analyzer. Levels are relative, not calibrated.")
     top.add_argument("--config", default=str(receiver.DEFAULT_PATH), help="receiver settings file")
@@ -57,6 +82,15 @@ def parser() -> argparse.ArgumentParser:
         sub.add_argument("out", help="file to write (.cu8 for capture)")
         sub.add_argument("--seconds", type=float, help="length of the recording")
     commands.add_parser("measure", help="measure the first block of a recording").add_argument("file")
+    dab = commands.add_parser("dab-synth", help="write a SYNTHETIC DAB recording; nothing is transmitted")
+    dab.add_argument("out", help="file to write (.cu8, .cs8, .cs16 or .cf32)")
+    dab.add_argument("--eti", help="ETI(NI) file to modulate; without it a simulated test multiplex")
+    dab.add_argument("--frames", type=int, default=3, help="transmission frames of 96 ms")
+    dab.add_argument("--oversample", type=int, default=1, choices=(1, 2, 4), help="times 2.048 MS/s")
+    dab.add_argument("--window", type=int, default=64, help="raised cosine between symbols, in samples; 0 for none")
+    dab.add_argument("--snr", type=float, help="add simulated noise, in dB within the multiplex")
+    dab.add_argument("--offset-hz", type=float, default=0.0, help="add a simulated frequency error")
+    dab.add_argument("--delay", type=int, default=0, help="start the recording this many samples late")
     serve = commands.add_parser("serve", help="answer the results over HTTP")
     source = serve.add_mutually_exclusive_group(required=True)
     source.add_argument("--rtl", action="store_true", help="receive with an RTL-SDR")
@@ -74,6 +108,8 @@ def main(argv: list[str] | None = None) -> int:
             block = synthetic_block(config)
             iq.write_file(args.out, iq.encode(block.samples, iq.format_of(Path(args.out))), block.sample_rate_hz,
                           block.center_hz, "synthetic")
+        elif args.command == "dab-synth":
+            dab_synth(args)
         elif args.command == "capture":
             if iq.format_of(Path(args.out)) != "cu8":
                 raise MeasureError("an RTL-SDR recording is a .cu8 file")

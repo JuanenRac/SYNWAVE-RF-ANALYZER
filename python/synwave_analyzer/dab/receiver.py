@@ -1,0 +1,275 @@
+# =============================================================================
+# SYNWAVE - python/synwave_analyzer/dab/receiver.py
+# Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+# GPL-3.0-or-later - see LICENSE
+# =============================================================================
+"""Finds the transmission frames of a recording, demodulates them, and measures MER, occupancy and the FIC.
+
+Steps: the null symbol gives a rough start; the guard intervals the fine frequency error; the phase reference symbol the
+whole-carrier error and the exact start. MER is taken against the points decided for each carrier, with one complex gain for
+each, so a frequency response does not count as error; wrong decisions make a very poor signal read too well.
+"""
+from __future__ import annotations
+
+import cmath
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from ..measure import MeasureError, fft
+from ..spectrum import db, power_spectrum
+from .coding import FIC_PROFILE, bytes_of, decode
+from .fic import FIB_BYTES, Multiplex
+from .mask import mask_report
+from .tables import (
+    CARRIERS, CIFS_PER_FRAME, FIC_CODEWORD_BITS, GUARD, SAMPLE_RATE_HZ, SYMBOLS, TF, TNULL, TS, TU, frequency_interleaver,
+    phase_reference,
+)
+
+#: Samples the Fourier window starts before the end of the guard interval.
+EARLY = 48
+#: Largest frequency error looked for, in carriers of 1 kHz.
+MAX_CARRIER_ERROR = 40
+
+
+class NoSignal(MeasureError):
+    """Nothing in the recording looks like a DAB transmission frame."""
+
+
+@dataclass(frozen=True)
+class Sync:
+    #: First sample of the null symbol.
+    start: int
+    #: Where the centre of the multiplex falls, from the tuned frequency.
+    frequency_offset_hz: float
+    #: Power of the null symbol below the power of the frame.
+    null_depth_db: float
+    #: How far the phase reference stands out of the rest of its correlation.
+    reference_peak_db: float
+
+
+def find_null(samples: Sequence[complex]) -> tuple[int, float]:
+    """(start of the deepest stretch as long as a null symbol in the first frame, its depth in dB)."""
+    last = min(len(samples) - TNULL - SYMBOLS * TS, TF)
+    if last < 0:
+        raise NoSignal("the recording is shorter than one transmission frame")
+    running = [0.0]
+    total = 0.0
+    for value in samples[:last + TF]:
+        total += value.real * value.real + value.imag * value.imag
+        running.append(total)
+    start = min(range(last + 1), key=lambda i: running[i + TNULL] - running[i])
+    inside = (running[start + TNULL] - running[start]) / TNULL
+    after = running[min(start + TF, len(running) - 1)] - running[start + TNULL]
+    after /= min(start + TF, len(running) - 1) - start - TNULL
+    if after <= 1e-12:
+        raise NoSignal("there is no signal in the recording")
+    depth = db(after) - db(max(inside, after * 1e-12))
+    if depth < 3.0:
+        raise NoSignal("no null symbol found")
+    return start, depth
+
+
+def _fine_offset(samples: Sequence[complex], start: int) -> float:
+    """Frequency error in carriers, within half a carrier, from the repetition of the guard intervals."""
+    total = 0j
+    for symbol in range(1, 17):
+        first = start + TNULL + symbol * TS + 64
+        head = samples[first:first + GUARD - 128]
+        tail = samples[first + TU:first + TU + GUARD - 128]
+        total += sum(b * a.conjugate() for a, b in zip(head, tail))
+    return cmath.phase(total) / (2.0 * math.pi)
+
+
+def _derotate(samples: Sequence[complex], first: int, count: int, carriers: float) -> list[complex]:
+    step = cmath.exp(-2j * math.pi * carriers / TU)
+    turn = cmath.exp(-2j * math.pi * carriers * first / TU)
+    out = []
+    for value in samples[first:first + count]:
+        out.append(value * turn)
+        turn *= step
+    return out
+
+
+def synchronise(samples: Sequence[complex]) -> Sync:
+    start, depth = find_null(samples)
+    fine = _fine_offset(samples, start)
+    window = start + TNULL + GUARD - EARLY
+    spectrum = fft(_derotate(samples, window, TU, fine))
+    reference = phase_reference()
+    # Neighbouring carriers compared with each other: the result does not depend on the exact start of the window.
+    pairs = [(k, z * previous.conjugate()) for (j, previous), (k, z) in zip(reference, reference[1:]) if k == j + 1]
+
+    def agreement(shift: int) -> float:
+        return abs(sum(spectrum[(k + shift) % TU] * spectrum[(k - 1 + shift) % TU].conjugate() * d.conjugate()
+                       for k, d in pairs))
+
+    whole = max(range(-MAX_CARRIER_ERROR, MAX_CARRIER_ERROR + 1), key=agreement)
+    product = [0j] * TU
+    for k, z in reference:
+        product[k % TU] = (spectrum[(k + whole) % TU] * z.conjugate()).conjugate()
+    response = [abs(v) for v in fft(product)]  # the impulse response, |inverse transform|
+    peak = max(range(TU), key=response.__getitem__)
+    mean = sum(v * v for v in response) / TU
+    ratio = db(response[peak] ** 2 / mean) if mean > 0 else 0.0
+    if ratio < 15.0:
+        raise NoSignal("the phase reference symbol was not found")
+    late = peak if peak < TU // 2 else peak - TU
+    # A window that starts EARLY before the useful part shows a path EARLY samples late.
+    start += late - EARLY
+    if start < 0:
+        start += TF
+    if start + TF > len(samples) + GUARD:
+        raise NoSignal("the recording holds no whole transmission frame")
+    return Sync(start, (whole + fine) * SAMPLE_RATE_HZ / TU, depth, ratio)
+
+
+def demodulate(samples: Sequence[complex], sync: Sync, start: int) -> list[list[complex]]:
+    """The 1536 carriers, in rising k, of the symbols 1 to 76 of the frame whose null symbol begins at `start`."""
+    carriers = sync.frequency_offset_hz * TU / SAMPLE_RATE_HZ
+    indices = [k % TU for k, _ in phase_reference()]
+    out = []
+    for symbol in range(SYMBOLS):
+        first = start + TNULL + symbol * TS + GUARD - EARLY
+        block = _derotate(samples, first, TU, carriers)
+        if len(block) < TU:
+            raise NoSignal("the recording ends inside a transmission frame")
+        spectrum = fft(block)
+        out.append([spectrum[i] for i in indices])
+    return out
+
+
+def _turn_and_slope(values: Sequence[complex]) -> tuple[float, float]:
+    """Common phase error of a differential symbol, and its change for each carrier (a sampling clock error)."""
+    halves = []
+    for part in (values[:CARRIERS // 2], values[CARRIERS // 2:]):
+        total = 0j
+        for v in part:
+            size = abs(v)
+            if size:
+                unit = v / size
+                total += unit * unit * unit * unit
+        halves.append(cmath.phase(-total) / 4.0)  # the four points to the fourth power are all -1
+    return (halves[0] + halves[1]) / 2.0, (halves[1] - halves[0]) / (CARRIERS / 2)
+
+
+_EIGHTHS = tuple(cmath.exp(1j * math.pi * n / 4.0) for n in range(8))
+_QUARTERS = (1 + 0j, 1j, -1 + 0j, -1j)
+_KS = tuple(range(-CARRIERS // 2, 0)) + tuple(range(1, CARRIERS // 2 + 1))
+
+
+def differential(symbols: Sequence[Sequence[complex]]) -> tuple[list[list[complex]], list[list[complex]], float]:
+    """(the 75 differential symbols, the symbols with the drift removed, mean common phase step in radians)."""
+    out, level, turns = [], [list(symbols[0])], 0.0
+    drift = [1 + 0j] * CARRIERS
+    for previous, current in zip(symbols, symbols[1:]):
+        raw = [b * a.conjugate() for a, b in zip(previous, current)]
+        turn, slope = _turn_and_slope(raw)
+        fix = [cmath.exp(-1j * (turn + slope * k)) for k in _KS]
+        out.append([v * f for v, f in zip(raw, fix)])
+        drift = [d * f for d, f in zip(drift, fix)]
+        level.append([v * d for v, d in zip(current, drift)])
+        turns += turn
+    return out, level, turns / max(1, len(out))
+
+
+def modulation_error_ratio_db(level: Sequence[Sequence[complex]]) -> float:
+    """MER of the 76 symbols of a frame whose drift has been removed.
+
+    After taking out the phase reference and the turn of pi/4 of each symbol, every value of a carrier is its gain times one
+    of four points a quarter turn apart. The fourth power gives the phase of the gain and the reference symbol the quarter,
+    so a wrong decision counts once and is not carried to the following symbols.
+    """
+    signal = error = 0.0
+    for carrier, (_, reference) in enumerate(phase_reference()):
+        values = [s[carrier] * reference.conjugate() * _EIGHTHS[-n % 8] for n, s in enumerate(level)]
+        angle = cmath.phase(sum((v / abs(v)) ** 4 for v in values if v)) / 4.0
+        angle += round((cmath.phase(values[0]) - angle) / (math.pi / 2.0)) * (math.pi / 2.0)
+        back = cmath.exp(-1j * angle)
+        points = [_QUARTERS[round(cmath.phase(v * back) / (math.pi / 2.0)) % 4] for v in values]
+        gain = sum(v * p.conjugate() for v, p in zip(values, points)) / len(values)
+        for v, p in zip(values, points):
+            signal += abs(gain) ** 2
+            error += abs(v - gain * p) ** 2
+    return db(signal) - db(error)
+
+
+def decode_fic(steps: Sequence[Sequence[complex]], multiplex: Multiplex) -> None:
+    """The twelve FIBs of a frame, from its first three differential symbols."""
+    table = frequency_interleaver()
+    position = {k: i for i, k in enumerate(_KS)}
+    order = [position[k] for k in table]
+    soft: list[float] = []
+    for symbol in steps[:3]:
+        soft += [symbol[i].real for i in order] + [symbol[i].imag for i in order]
+    for group in range(CIFS_PER_FRAME):
+        bits = decode(soft[group * FIC_CODEWORD_BITS:(group + 1) * FIC_CODEWORD_BITS], FIC_PROFILE)
+        data = bytes_of(bits)
+        for at in range(0, len(data), FIB_BYTES):
+            multiplex.feed(data[at:at + FIB_BYTES])
+
+
+def analyse(samples: Sequence[complex], sample_rate_hz: float, offset_hz: float = 0.0, max_frames: int = 2,
+            averages: int = 128) -> dict:
+    """The report of a block. `offset_hz` is where the multiplex is expected, from the tuned frequency."""
+    if max_frames < 1:
+        raise MeasureError("at least one frame has to be looked at")
+    if sample_rate_hz not in (SAMPLE_RATE_HZ, 2 * SAMPLE_RATE_HZ, 4 * SAMPLE_RATE_HZ):
+        return {"status": "sample_rate_not_supported"}
+    factor = int(sample_rate_hz // SAMPLE_RATE_HZ)
+    moved = samples
+    if offset_hz:
+        moved = _derotate(samples, 0, len(samples), offset_hz * TU / sample_rate_hz)
+    # A higher rate is demodulated by keeping one sample out of `factor`: only for recordings made without noise above
+    # half of 2.048 MS/s, as the ones of the modulator of this package.
+    base = moved[::factor]
+    try:
+        sync = synchronise(base)
+        multiplex = Multiplex()
+        ratios, start, level_steps = [], sync.start, []
+        while len(ratios) < max_frames and start + TNULL + SYMBOLS * TS <= len(base) + EARLY:
+            steps, level, turn = differential(demodulate(base, sync, start))
+            ratios.append(modulation_error_ratio_db(level))
+            level_steps.append(turn)
+            decode_fic(steps, multiplex)
+            start += TF
+        symbols = demodulate(base, sync, sync.start)
+    except NoSignal as error:
+        return {"status": "no_dab_signal", "reason": str(error)}
+    if not ratios:
+        return {"status": "no_dab_signal", "reason": "no whole transmission frame"}
+    # What the common phase still turned from one symbol to the next is frequency error left over.
+    residual = sum(level_steps) / len(level_steps) / (2.0 * math.pi) * SAMPLE_RATE_HZ / TS
+    offset = offset_hz + sync.frequency_offset_hz + residual
+    powers = [sum(abs(s[c]) ** 2 for s in symbols) / len(symbols) for c in range(CARRIERS)]
+    middle = sorted(powers)[CARRIERS // 2]
+    spectrum = power_spectrum(samples, sample_rate_hz, 2048 * factor, averages)
+    inside = sorted(
+        (spectrum.first_offset_hz + i * spectrum.bin_hz - offset, p) for i, p in enumerate(spectrum.power))
+    total = sum(p for _, p in inside)
+    running, edges = 0.0, []
+    for wanted in (0.005, 0.995):
+        running = 0.0
+        for frequency, power in inside:
+            running += power
+            if running >= wanted * total:
+                edges.append(frequency)
+                break
+    return {
+        "status": "ok",
+        "sync": {
+            "frame_start_sample": sync.start * factor,
+            "frames_analysed": len(ratios),
+            "frequency_offset_hz": offset - offset_hz,
+            "reference_peak_db": round(sync.reference_peak_db, 2),
+        },
+        "occupancy": {
+            "occupied_bandwidth_hz": edges[1] - edges[0] + spectrum.bin_hz,
+            "active_carriers": sum(1 for p in powers if p > middle / 4.0),
+            "carriers": CARRIERS,
+            "null_depth_db": round(sync.null_depth_db, 2),
+        },
+        "mer_db": round(sum(ratios) / len(ratios), 2),
+        "mask": mask_report(spectrum, offset),
+        "multiplex": multiplex.document(),
+    }

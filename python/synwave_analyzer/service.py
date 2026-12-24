@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import __version__
 from .config import ConfigError
+from .dab.receiver import analyse as dab_report
 from .fm_report import BAND_HZ, fm_report
 from .iq import IqBlock
 from .measure import MeasureError
@@ -31,6 +32,8 @@ from .spectrum import channel, power_spectrum
 
 API = "/api/v1/analyzer"
 LEVEL_UNIT = "dBFS"
+#: Band III, where the DAB measurements are made.
+DAB_BAND_HZ = (174_000_000.0, 240_000_000.0)
 Source = Callable[[], IqBlock]
 
 
@@ -66,8 +69,13 @@ class Analyzer:
             fm = fm_report(block.samples, block.sample_rate_hz, offset, block.simulated, self.station)
         if fm["status"] == "no_carrier":
             self.station = RdsData()
+        if DAB_BAND_HZ[0] <= config.frequency_hz <= DAB_BAND_HZ[1]:
+            dab = {"simulated": block.simulated, **dab_report(block.samples, block.sample_rate_hz, offset)}
+        else:
+            dab = {"status": "not_a_dab_frequency"}
         return {
             "fm": fm,
+            "dab": dab,
             "origin": block.origin,
             "simulated": block.simulated,
             "center_hz": center,
@@ -138,6 +146,8 @@ class Analyzer:
                 return {**head, "spectrum": data}
             if path == API + "/fm":
                 return {**head, "fm": None if latest is None else latest["fm"]}
+            if path == API + "/dab":
+                return {**head, "dab": None if latest is None else latest["dab"]}
             if path == API + "/waterfall":
                 spectrum = None if latest is None else latest["spectrum"]
                 return {**head,
