@@ -14,4 +14,4 @@ dependencies = []
 where = ["python"]
 
 [tool.setuptools.package-data]
-synwave_analyzer = ["analyzer.json", "receiver.json"]
+synwave_analyzer = ["analyzer.json", "receiver.json", "dab_receiver.json"]

@@ -31,6 +31,7 @@ For SYNWAVE-SERVER and other clients. Only `GET`; no request changes anything.
 | `/api/v1/analyzer` | state, `clipped_fraction`, `overload` and the channel: power, peak, 99 % occupied bandwidth, floor |
 | `/api/v1/analyzer/spectrum` | `first_offset_hz` from the tuned frequency, `bin_hz` and one level for each bin |
 | `/api/v1/analyzer/waterfall` | the spectra of the latest blocks, oldest first |
+| `/api/v1/analyzer/dab` | the DAB measurements of [DAB.md](DAB.md), when the frequency is in band III |
 | `/api/v1/analyzer/fm` | the figures of [FM_MEASUREMENTS.md](FM_MEASUREMENTS.md), the spectrum of the composite and RDS |
 
 Every answer but the health one carries `state` (`waiting`, `ok` or `error`), `error`, `sequence`, `age_s`, `stale`, `origin`, `simulated`, `level_unit` and `calibrated: false`. What was not measured is `null`, never zero. When a capture fails the last results stay, marked stale.
