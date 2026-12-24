@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- README (eight languages) and architecture page: what the repository does today and the current number of automated tests.
+- CI: a push starts the workflow only on `main`, so a pull request is checked once.
+
 ### Added
 
 - Transmitter identification (TII, EN 300 401 clause 14.8): the DAB report lists the transmitters with main and sub identifier, level and delay; `dab-synth --tii` puts it in a SIMULATED recording.
