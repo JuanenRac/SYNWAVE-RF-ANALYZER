@@ -1,6 +1,6 @@
 # Receiver, IQ recordings and HTTP API
 
-Reception only: nothing here can transmit. Every level is **relative to the full scale of the receiver (dBFS) and uncalibrated**; it is not power in dBm. Nothing has been tried with a real receiver yet: the tests use synthetic IQ and a stand-in for the capture program.
+Reception only: nothing here can transmit, whatever the receiver. Every level is **relative to the full scale of the receiver (dBFS) and uncalibrated**; it is not power in dBm. Nothing has been tried with a real receiver yet: the tests use synthetic IQ and a stand-in for the capture program.
 
 ## Commands
 
@@ -11,6 +11,8 @@ python -m synwave_analyzer measure demo.cu8
 python -m synwave_analyzer serve --synthetic                   # or --file demo.cu8, or --rtl
 python -m synwave_analyzer serve --rtl --log history.csv       # one CSV line for each block
 python -m synwave_analyzer sweep band.csv --start 87.5e6 --stop 108e6 --rtl
+python -m synwave_analyzer serve --rtl --history spectrum/    # one line each minute, one file each day
+python -m synwave_analyzer history spectrum/                  # which signals it holds and how often
 ```
 
 Run them from `python/` with NumPy installed, or after `pip install .`, which installs it.
@@ -28,9 +30,29 @@ The panels of the analyzer stay empty until the server is told where the analyze
 - `channel.snr_estimate_db` is the power of the channel over the floor found outside it. An estimate: `null` when the channel does not stand out or leaves too little outside.
 - `--log` adds one line for each block, or for each failure, to a CSV file. The file is not rotated.
 
+## Bands, markers and time
+
+- Each entry of `signals` says since when it has been there (`first_seen`, seconds since 1970) and in how many blocks (`blocks_seen`). A signal missing for five blocks starts again; so does a change of tuning.
+- `spectrum.bands` names the bands in view (FM, air band, 2 m, marine VHF, DAB band III, 70 cm, PMR446, UHF television, 868 MHz), after the allocations usual in ITU Region 1. A label, not a licence table.
+- Markers: `markers_hz` in the settings or `POST /api/v1/analyzer/markers` with `{"markers_hz": [...]}` (up to 8). The answer and the spectrum carry each one with `level_dbfs` and `delta_db` against the first; `null` outside what is seen.
+- `channel.adjacent_lower_db` and `adjacent_upper_db` are the power of a band of the same width beside the channel, against it; `null` outside the recording.
+- `--history FOLDER` keeps the strongest level of each frequency (at most 512 values) for each `--history-seconds`, one JSON-lines file for each UTC day, each line marked simulated or not. `--history-days` removes older history files; 0, the default, keeps them all.
+
+## Other receivers
+
+Optional, chosen with `--hackrf`, `--airspy` or `--soapy` instead of `--rtl` (or `device` in the settings), and **never tried with a real device**:
+
+| Receiver | Needs | Widths (MS/s) |
+|---|---|---|
+| HackRF | the `hackrf_transfer` program | 2.048, 2.4, 4.096, 8 |
+| Airspy R2 or Mini | the `airspy_rx` program | 2.5, 3, 6 (what the model offers) |
+| SoapySDR | its Python module; `soapy_args` names the device | as the RTL-SDR |
+
+The HackRF program is only ever given `-r` (receive), with its amplifier and antenna power off; SoapySDR is only opened for reception. DAB needs 2.048 MS/s, so an Airspy does not demodulate it.
+
 ## Sweep
 
-`sweep` covers a band wider than the receiver sees: one tuning after another, the middle three quarters of each kept. It writes `frequency_hz,level_dbfs,simulated` to a CSV file and prints the signals found. The tunings are not taken at the same time, and the bins at the centre of each are filled from their neighbours. It is a command; the HTTP API does not serve it. With `--synthetic` there is one station at `--frequency`.
+`sweep` covers a band wider than the receiver sees: one tuning after another, the middle three quarters of each kept. It writes `frequency_hz,level_dbfs,simulated` to a CSV file and prints the signals found. The tunings are not taken at the same time, and the bins at the centre of each are filled from their neighbours. Over HTTP, `POST /api/v1/analyzer/sweep` with `start_hz` and `stop_hz` asks for one (at most 400 tunings); it runs between two live blocks, which stop meanwhile, and `GET /api/v1/analyzer/sweep` gives its `status` (`idle`, `pending`, `done`, `error`), levels (at most 4096), signals and bands. A second request while one waits is refused with 409. With `--synthetic` there is one station at `--frequency`.
 
 ## Recordings
 
@@ -38,11 +60,11 @@ Interleaved I and Q in a file ending in `.cu8` (what `rtl_sdr` writes), `.cs8`, 
 
 ## Settings
 
-`python/synwave_analyzer/receiver.json`, or another file with `--config`: frequency, sample rate, fixed gain (automatic gain is not offered, so that levels can be compared), ppm correction, block length, spectrum size, waterfall rows, channel width, where to listen, and optionally `detect_threshold_db` and `detect_min_width_hz`. The tuner is set `tune_offset_hz` above the frequency looked at, away from the spike at the centre of the receiver.
+`python/synwave_analyzer/receiver.json`, or another file with `--config` (also `device`, `markers_hz` and `audio_deemphasis_us`: 50, 75 or 0): frequency, sample rate, fixed gain (automatic gain is not offered, so that levels can be compared), ppm correction, block length, spectrum size, waterfall rows, channel width, where to listen, and optionally `detect_threshold_db` and `detect_min_width_hz`. The tuner is set `tune_offset_hz` above the frequency looked at, away from the spike at the centre of the receiver.
 
 ## HTTP API
 
-For SYNWAVE-SERVER and other clients. Everything is read with `GET`; the one thing that can be changed is where the receiver listens (see below).
+For SYNWAVE-SERVER and other clients. Everything is read with `GET`; what can be changed is where the receiver listens, the markers and the request of a sweep.
 
 | Path | Answer |
 |---|---|
@@ -51,6 +73,7 @@ For SYNWAVE-SERVER and other clients. Everything is read with `GET`; the one thi
 | `/api/v1/analyzer/spectrum` | `first_offset_hz` from the tuned frequency, `bin_hz` and one level for each bin, with `max_hold`, `average` and `trace_blocks` |
 | `/api/v1/analyzer/waterfall` | the spectra of the latest blocks, oldest first |
 | `/api/v1/analyzer/dab` | the DAB measurements of [DAB.md](DAB.md), when the frequency is in band III |
+| `/api/v1/analyzer/sweep` | the latest sweep asked for |
 | `/api/v1/analyzer/fm` | the figures of [FM_MEASUREMENTS.md](FM_MEASUREMENTS.md), the spectrum of the composite and RDS |
 
 ## Tuning
@@ -67,4 +90,16 @@ The API listens on `127.0.0.1`. To listen elsewhere, `token_sha256` has to hold 
 
 ## Speed
 
-The measurements are Python with [NumPy](THIRD_PARTY.md). A block of half a second takes about a second to measure on a desktop computer (not timed on the compute module) and the next one starts `interval_s` (0.2 s) later, so the results are a sequence of snapshots, not a continuous watch.
+The measurements are Python with [NumPy](THIRD_PARTY.md). A block of half a second is measured in about a quarter of a second on an arm64 build machine (table below) and in up to about a second on a busy desktop computer; the next one starts `interval_s` (0.2 s) later, so the results are a sequence of snapshots, not a continuous watch.
+
+Time to measure one block on a 64-bit Arm build machine (GitHub `ubuntu-24.04-arm`, Python 3.11, synthetic signals, median of 5 runs). A Compute Module 5 has not been measured. The workflow `Time per block` measures it again with each change.
+
+| What | Signal in the block (s) | Time to measure it (s) |
+|---|---|---|
+| FM: whole block (1.024 MS/s) | 0.50 | 0.203 |
+| FM: spectrum | 0.50 | 0.012 |
+| FM: demodulation, RDS, distortion and mask | 0.50 | 0.191 |
+| FM: emission mask alone | 0.50 | 0.016 |
+| DAB: whole block (2.048 MS/s) | 0.50 | 0.231 |
+| DAB: spectrum | 0.50 | 0.022 |
+| DAB: demodulation and mask | 0.50 | 0.206 |

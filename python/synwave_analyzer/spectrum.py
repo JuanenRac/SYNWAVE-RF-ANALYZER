@@ -90,6 +90,9 @@ class Channel:
     #: Power of the channel over the floor found outside it. An estimate: None when the channel does not stand out, or when
     #: the channel leaves too little of the recording outside to read a floor.
     snr_estimate_db: float | None = None
+    #: Power of the band of the same width just below and above, against the channel. None outside the recording.
+    adjacent_lower_db: float | None = None
+    adjacent_upper_db: float | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -119,7 +122,15 @@ def channel(spectrum: Spectrum, offset_hz: float, width_hz: float) -> Channel:
         noise = outside[len(outside) // 2] * len(inside)
         if noise > 0 and total - noise > 0.1 * noise:
             snr = db((total - noise) / noise)
+    adjacent = []
+    for side in (-1, 1):
+        low_a, high_a = low + side * width_hz, high + side * width_hz
+        covered = spectrum.first_offset_hz <= low_a and high_a <= spectrum.first_offset_hz + len(spectrum.power) * spectrum.bin_hz
+        other = sum(p for f, p in bins if low_a < f < high_a) if covered else None
+        adjacent.append(None if other is None or total <= 0 else db(other / total))
     return Channel(
+        adjacent_lower_db=adjacent[0],
+        adjacent_upper_db=adjacent[1],
         snr_estimate_db=snr,
         power_dbfs=db(total / spectrum.enbw_bins),
         peak_offset_hz=peak_hz - offset_hz,

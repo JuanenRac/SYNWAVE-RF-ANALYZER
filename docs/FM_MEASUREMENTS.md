@@ -15,6 +15,22 @@
 | `bs412` | MPX power over the latest measured blocks, up to 60 s: `power_dbr`, `covered_s` and `complete`. A receiver leaves gaps between blocks |
 | `rds_deviation_hz` | Peak deviation of the 57 kHz subcarrier, noise of its band included; `null` without a group in the block |
 
+## Distortion of the audio (`audio`)
+
+The mono audio (L+R, up to 15 kHz) is taken from the composite and de-emphasised (`audio_deemphasis_us`). A figure is only given while a **test tone** from 50 Hz to 7.5 kHz holds at least 90 % of the audio: `tone_hz`, `tone_deviation_hz`, `thd_percent`, `thd_db` (harmonics 2 to 10 that fit under 15 kHz) and `thd_n_percent`. With programme or silence the answer is `{"status": "no_tone"}`. The distortion of the receiver is part of the figure.
+
+## Emission mask (`mask`)
+
+The limits of FCC 47 CFR 73.317 around the carrier, against the power of the unmodulated carrier:
+
+| Distance from the carrier | Limit |
+|---|---|
+| 120 to 240 kHz | -25 dB |
+| 240 to 600 kHz | -35 dB |
+| beyond 600 kHz | -80 dB |
+
+Each zone has `passed` (`true`, `false` or `null`), `worst_margin_db` and `worst_offset_hz`. A zone outside the recording, or whose limit lies less than 6 dB above the noise of the receiver, gets `null` and the reason: it is never counted as passed. An 8-bit receiver cannot judge the -80 dB zone. `passed` of the whole is `false` with any zone failed, `true` when the first two passed, otherwise `null`. A neighbouring station received off the air fails the mask too: judge a transmitter on a cable with enough attenuation in front of the receiver. It is a check on the bench, not a certification.
+
 `telemetry` holds the same results as the `mpx` and `rds` objects of the FM telemetry of SYNWAVE-CORE, for the server. What a receiver cannot know (`rds.enabled`) is `null`, and `simulated` says where the samples came from.
 
 ## Carrier check
@@ -25,4 +41,4 @@ Before any figure, the spread of the envelope of the channel is compared with it
 
 `rds.py` recovers the 57 kHz subcarrier and decodes PI, PS (name), radiotext, PTY, TP, TA, music or speech, clock time and other frequencies from the groups whose four check words are right; no error correction. `groups_per_second` and `block_error_rate` are those of the latest block, the rate counted from its first good group. A field not received yet is `null`. Characters outside printable ASCII read as `?`. What was read is kept from block to block until the carrier is lost or the PI changes.
 
-Limits: no C++ version, no declared uncertainty, no stereo separation or audio, `mpx_power_dbr` covers one block and `bs412` only the measured blocks, and the peak deviation includes the noise of a weak signal.
+Limits: no C++ version, no declared uncertainty, no stereo separation, `mpx_power_dbr` covers one block and `bs412` only the measured blocks, and the peak deviation includes the noise of a weak signal.

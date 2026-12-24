@@ -5,8 +5,8 @@
 # =============================================================================
 """Acquire blocks, keep the last results and answer them over HTTP. Reception only.
 
-The one thing a client can change is where the receiver listens (frequency, width, gain), with `POST .../tuning`;
-nothing here can transmit.
+A client can change where the receiver listens (frequency, width, gain) with `POST .../tuning`, set the markers with
+`POST .../markers` and ask for a sweep of a wide band with `POST .../sweep`; all of it is reception, nothing here can transmit.
 
 Clients (SYNWAVE-SERVER is the intended one) get JSON. A value that was not measured is null, never zero; when a capture
 fails the last results stay, marked stale, with their age.
@@ -28,7 +28,8 @@ from pathlib import Path
 
 import numpy as np
 
-from . import __version__, logbook
+from . import __version__, bands, logbook
+from . import sweep as sweeping
 from .config import ConfigError
 from .dab.receiver import analyse as dab_report
 from .fm import MpxPowerWindow
@@ -39,6 +40,7 @@ from .rds import RdsData
 from .receiver import ReceiverConfig
 from .signals import detect
 from .spectrum import channel, db, power_spectrum
+from .survey import MAX_MARKERS, SignalTracker, SpectrumHistory, marker_levels, reduced
 
 API = "/api/v1/analyzer"
 LEVEL_UNIT = "dBFS"
@@ -49,6 +51,16 @@ Source = Callable[[], IqBlock]
 Tuner = Callable[[ReceiverConfig], Source]
 #: The widths (sample rates of the receiver) a client may ask for.
 TUNING_SPANS_HZ = (1_024_000, 1_536_000, 2_048_000, 2_400_000)
+#: The same for the other receivers.
+DEVICE_SPANS_HZ = {
+    "hackrf": (2_048_000, 2_400_000, 4_096_000, 8_000_000),
+    "airspy": (2_500_000, 3_000_000, 6_000_000),
+}
+#: A sweep asked over HTTP stops the live blocks while it runs, so it is limited.
+SWEEP_TUNINGS_MAX = 400
+SWEEP_SECONDS = 0.1
+SWEEP_LEVELS_MAX = 4096
+SweepCapture = Callable[[ReceiverConfig, float], IqBlock]
 TUNING_KEYS = ("frequency_hz", "sample_rate_hz", "gain_db")
 TUNING_BODY_MAX = 1024
 DAB_CHANNEL_HZ = 1_536_000
@@ -64,6 +76,10 @@ def in_dab_band(frequency_hz: float) -> bool:
     return DAB_BAND_HZ[0] <= frequency_hz <= DAB_BAND_HZ[1]
 
 
+def spans_of(config: ReceiverConfig) -> tuple[int, ...]:
+    return DEVICE_SPANS_HZ.get(config.device, TUNING_SPANS_HZ)
+
+
 def retuned(config: ReceiverConfig, changes: object) -> ReceiverConfig:
     """`config` with the frequency, width or gain of `changes`; the channel and the tuner offset follow the band."""
     if not isinstance(changes, dict) or not changes or set(changes) - set(TUNING_KEYS):
@@ -76,8 +92,9 @@ def retuned(config: ReceiverConfig, changes: object) -> ReceiverConfig:
             raise ConfigError(f"{name} has to be a whole number")
         values[name] = float(value) if name == "gain_db" else int(value)
     rate = values.get("sample_rate_hz", config.sample_rate_hz)
-    if "sample_rate_hz" in values and rate not in TUNING_SPANS_HZ:
-        raise ConfigError(f"sample_rate_hz has to be one of {', '.join(map(str, TUNING_SPANS_HZ))}")
+    spans = spans_of(config)
+    if "sample_rate_hz" in values and rate not in spans:
+        raise ConfigError(f"sample_rate_hz has to be one of {', '.join(map(str, spans))}")
     dab = in_dab_band(values.get("frequency_hz", config.frequency_hz))
     width, offset = config.channel_width_hz, config.tune_offset_hz
     if dab != in_dab_band(config.frequency_hz):
@@ -93,7 +110,7 @@ class Analyzer:
     """The results of the latest block of a source."""
 
     def __init__(self, config: ReceiverConfig, source: Source, clock: Callable[[], float] = time.time,
-                 tuner: Tuner | None = None) -> None:
+                 tuner: Tuner | None = None, sweeper: SweepCapture | None = None) -> None:
         self.config = config
         self.source = source
         self.tuner = tuner
@@ -123,6 +140,14 @@ class Analyzer:
         self.last_power: list[float] = []
         #: CSV file that gets one line for each block; None for none.
         self.log: Path | str | None = None
+        #: Spectrum history over long periods; None for none.
+        self.history: SpectrumHistory | None = None
+        self.tracker = SignalTracker()
+        self.markers: list[float] = list(config.markers_hz)
+        #: Takes one block at a frequency, for the sweep; None where there is nothing to tune.
+        self.sweeper = sweeper
+        self.sweep_wanted: tuple[float, float] | None = None
+        self.sweep_answer: dict = {"status": "idle"}
 
     def process(self, block: IqBlock) -> dict:
         config = self.config
@@ -135,7 +160,7 @@ class Analyzer:
         if not BAND_HZ[0] <= config.frequency_hz <= BAND_HZ[1]:
             fm = {"status": "not_an_fm_frequency"}
         else:
-            fm = fm_report(block.samples, block.sample_rate_hz, offset, block.simulated, self.station)
+            fm = fm_report(block.samples, block.sample_rate_hz, offset, block.simulated, self.station, config.audio_deemphasis_us)
         if fm["status"] == "no_carrier":
             self.station, self.mpx_power = RdsData(), MpxPowerWindow()
         elif fm["status"] == "ok":
@@ -169,6 +194,7 @@ class Analyzer:
     def step(self) -> bool:
         """One block: True when it was measured."""
         self._take_tuning()
+        self._run_sweep()
         started = self.clock()
         try:
             result = self.process(self.source())
@@ -196,11 +222,85 @@ class Analyzer:
             self.sequence += 1
             self.taken_at = self.clock()
             self.duration = self.taken_at - started
+            result["signals"] = self.tracker.update(result["signals"], self.taken_at)
             self.latest, self.error = result, None
             self.rows.append({"sequence": self.sequence, "time": self.taken_at, "levels": result["spectrum"]["levels"],
                               "center_hz": result["center_hz"], "simulated": result["simulated"]})
         self._write_log(result, None)
+        self._write_history(result)
         return True
+
+    def _write_history(self, result: dict) -> None:
+        if self.history is None:
+            return
+        spectrum = result["spectrum"]
+        try:
+            self.history.add(self.taken_at, result["center_hz"], spectrum["first_offset_hz"], spectrum["bin_hz"],
+                             spectrum["levels"], result["simulated"], result["origin"])
+        except OSError as failure:
+            with self.lock:
+                self.error = f"the history cannot be written: {failure.strerror}"
+
+    def request_sweep(self, body: object) -> dict:
+        """Ask for a sweep of a band; it runs between two blocks. Reception only."""
+        if self.sweeper is None:
+            raise NotTunable("there is nothing to tune: no sweep")
+        if not isinstance(body, dict) or set(body) != {"start_hz", "stop_hz"}:
+            raise ConfigError("start_hz and stop_hz, and nothing else")
+        start, stop = body["start_hz"], body["stop_hz"]
+        for value in (start, stop):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise ConfigError("start_hz and stop_hz have to be finite numbers")
+        with self.lock:
+            config = self.pending or self.config
+            if not 24_000_000 <= start < stop <= 1_766_000_000:
+                raise ConfigError("the sweep needs 24 MHz <= start < stop <= 1766 MHz")
+            if (stop - start) / (config.sample_rate_hz * sweeping.USABLE) > SWEEP_TUNINGS_MAX:
+                raise ConfigError(f"the band needs more than {SWEEP_TUNINGS_MAX} tunings at this width")
+            if self.sweep_wanted is not None:
+                raise NotTunable("a sweep is already waiting or running")
+            self.sweep_wanted = (float(start), float(stop))
+            self.sweep_answer = {"status": "pending", "start_hz": start, "stop_hz": stop}
+        self.wake.set()
+        return self.sweep_answer
+
+    def _run_sweep(self) -> None:
+        with self.lock:
+            wanted = self.sweep_wanted
+        if wanted is None or self.sweeper is None:
+            return
+        config = replace(self.config, block_seconds=SWEEP_SECONDS)
+        try:
+            found = sweeping.sweep(config, *wanted, self.sweeper)
+            levels, step = reduced(found.power, SWEEP_LEVELS_MAX)
+            answer = {
+                "status": "done",
+                "first_hz": found.first_hz,
+                "bin_hz": found.bin_hz * step,
+                "levels": [round(db(p), 2) for p in levels],
+                "signals": found.signals(config),
+                "bands": bands.within(found.first_hz, found.first_hz + len(found.power) * found.bin_hz),
+                "tunings": found.tunings,
+                "clipped_fraction": found.clipped_fraction,
+                "origin": found.origin,
+                "simulated": found.simulated,
+                "taken_at": self.clock(),
+            }
+        except (MeasureError, ConfigError) as error:
+            answer = {"status": "error", "error": str(error)}
+        with self.lock:
+            self.sweep_wanted, self.sweep_answer = None, answer
+
+    def set_markers(self, body: object) -> list[float]:
+        if not isinstance(body, dict) or set(body) != {"markers_hz"}:
+            raise ConfigError("markers_hz and nothing else")
+        markers = body["markers_hz"]
+        if not isinstance(markers, list) or len(markers) > MAX_MARKERS or not all(
+                isinstance(m, (int, float)) and not isinstance(m, bool) and 24_000_000 <= m <= 1_766_000_000 for m in markers):
+            raise ConfigError(f"markers_hz is a list of up to {MAX_MARKERS} frequencies from 24 to 1766 MHz")
+        with self.lock:
+            self.markers = [float(m) for m in markers]
+            return list(self.markers)
 
     def _write_log(self, result: dict | None, error: str | None) -> None:
         if self.log is None:
@@ -232,6 +332,7 @@ class Analyzer:
             return
         self.config, self.source = config, self.tuner(config)
         self.station, self.mpx_power = RdsData(), MpxPowerWindow()
+        self.tracker = SignalTracker()
         with self.lock:
             self.trace_key = ()
 
@@ -242,7 +343,8 @@ class Analyzer:
             "frequency_hz": config.frequency_hz,
             "sample_rate_hz": config.sample_rate_hz,
             "gain_db": config.gain_db,
-            "spans_hz": list(TUNING_SPANS_HZ),
+            "spans_hz": list(spans_of(config)),
+            "device": config.device,
         }
 
     def run(self, stop: threading.Event) -> None:
@@ -269,6 +371,13 @@ class Analyzer:
             "calibrated": False,
         }
 
+    def _markers(self, latest: dict | None) -> list[dict]:
+        if latest is None or latest["center_hz"] is None:
+            return [{"frequency_hz": round(m), "level_dbfs": None, "delta_db": None} for m in self.markers]
+        spectrum = latest["spectrum"]
+        power = [10.0 ** (v / 10.0) for v in spectrum["levels"]]
+        return marker_levels(self.markers, latest["center_hz"] + spectrum["first_offset_hz"], spectrum["bin_hz"], power)
+
     def answer(self, path: str) -> dict | None:
         """The document of a path, or None when there is no such path."""
         with self.lock:
@@ -278,11 +387,18 @@ class Analyzer:
                 return {"status": "ok", "name": "synwave-rf-analyzer", "version": __version__}
             if path == API:
                 extra = ("center_hz", "frequency_hz", "sample_rate_hz", "clipped_fraction", "overload", "channel", "signals")
-                return {**head, "receive_only": True, "tuning": self._tuning(),
+                return {**head, "receive_only": True, "tuning": self._tuning(), "markers": self._markers(latest),
                         **{k: None if latest is None else latest[k] for k in extra}}
             if path == API + "/spectrum":
-                data = None if latest is None else {"center_hz": latest["center_hz"], **latest["spectrum"]}
+                data = None
+                if latest is not None:
+                    data = {"center_hz": latest["center_hz"], **latest["spectrum"], "bands": [], "markers": self._markers(latest)}
+                    if latest["center_hz"] is not None:
+                        low = latest["center_hz"] + data["first_offset_hz"]
+                        data["bands"] = bands.within(low, low + len(data["levels"]) * data["bin_hz"])
                 return {**head, "spectrum": data}
+            if path == API + "/sweep":
+                return {**head, "sweep": self.sweep_answer}
             if path == API + "/fm":
                 return {**head, "fm": None if latest is None else latest["fm"]}
             if path == API + "/dab":
@@ -345,7 +461,8 @@ def make_server(analyzer: Analyzer) -> ThreadingHTTPServer:
             elif not is_loopback(self.headers.get("Host", "").rsplit(":", 1)[0].strip("[]")):
                 self.reply(403, {"error": "forbidden"})
                 return
-            if self.path != API + "/tuning":
+            action = {API + "/tuning": "tuning", API + "/markers": "markers", API + "/sweep": "sweep"}.get(self.path)
+            if action is None:
                 self.reply(404, {"error": "not_found"})
                 return
             # A form of a web page cannot send this type without asking first, and nothing here says yes to that.
@@ -357,13 +474,19 @@ def make_server(analyzer: Analyzer) -> ThreadingHTTPServer:
                 self.reply(413, {"error": "too_large"})
                 return
             try:
-                tuning = analyzer.retune(json.loads(self.rfile.read(int(length))))
+                asked = json.loads(self.rfile.read(int(length)))
+                if action == "tuning":
+                    done = {"tuning": analyzer.retune(asked)}
+                elif action == "markers":
+                    done = {"markers_hz": analyzer.set_markers(asked)}
+                else:
+                    done = {"sweep": analyzer.request_sweep(asked)}
             except NotTunable as error:
                 self.reply(409, {"error": "not_tunable", "message": str(error)})
             except (ConfigError, ValueError, RecursionError) as error:
                 self.reply(400, {"error": "invalid", "message": str(error)})
             else:
-                self.reply(200, {"tuning": tuning})
+                self.reply(200, done)
 
         def log_message(self, format: str, *args: object) -> None:
             pass

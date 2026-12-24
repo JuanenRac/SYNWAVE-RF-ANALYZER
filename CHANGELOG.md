@@ -4,6 +4,23 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Distortion (THD and THD+N) of a test tone in the demodulated FM audio, with de-emphasis; no figure for programme or silence.
+- FM emission mask of FCC 47 CFR 73.317 with a verdict for each zone; a zone the receiver cannot see gets no verdict.
+- Power of the adjacent channels.
+- Sweep of a wide band over HTTP (`POST` and `GET /api/v1/analyzer/sweep`), with its signals and band names.
+- Band names for the spectrum and the signals (FM, air band, amateur, marine, DAB, UHF).
+- Markers (`markers_hz`, `POST /api/v1/analyzer/markers`) with level and difference.
+- Each listed signal says since when it has been there.
+- Spectrum history over long periods (`serve --history`, `history`), one file for each day.
+- Optional reception with HackRF, Airspy and SoapySDR (`--hackrf`, `--airspy`, `--soapy`); never tried with a real device.
+- Time per block measured on arm64 (`tools/bench_blocks.py`).
+
+### Changed
+
+- The CSV log has columns for distortion and the FM mask; a log already started keeps its own.
+
 ## [0.0.4] - FM and DAB measurements
 
 - DAB demodulator from IQ samples to ETI(NI), `synwave-iq2eti` (C++, standard library only): transmission mode I from `.cu8`, `.cs8`, `.cs16` or `.cf32` at 2.048 MS/s or from a pipe, with time and frequency synchronisation (frequency error up to 200 kHz, sample clock error followed), Viterbi decoding, equal and unequal error protection and the sub-channels read from the FIC. It gives back the FIC and the sub-channels of the modulated ETI byte for byte. Tried on synthetic recordings only, never on a radio. See `docs/IQ2ETI.md`.
