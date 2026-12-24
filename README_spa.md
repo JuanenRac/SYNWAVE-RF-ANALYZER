@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnología | C++20, Python 3.11+ |
 | Destino | Linux en el módulo de cómputo |
 | Licencia | GPL-3.0-or-later |
-| Pruebas | 120 (`ctest`, `unittest`) |
+| Pruebas | 133 (`ctest`, `unittest`) |
 
 ## 📡 Qué es
 
@@ -63,7 +63,7 @@ Los resultados llegan al servidor con su calidad. Medir nunca concede permiso pa
 
 ## 🔧 Qué hay hoy
 
-Un modelo de medida sobre muestras sintéticas, en Python y en C++ con los mismos pasos: espectro con ventana de Hann, nivel, frecuencia, armónicos con distorsión total y densidad de ruido, cada cifra con su incertidumbre declarada. Un generador sintético con semilla y una fuente de ruido portable hacen que una semilla dé el mismo bloque en los dos lenguajes, y una prueba de paridad comprueba que coinciden. Los parámetros están en un fichero de configuración. Con pruebas. En Python además demodula FM y mide la señal compuesta sobre muestras sintéticas. También escribe múltiplex DAB en ficheros IQ (no se transmite nada) y los mide: sincronización, ocupación, máscara de espectro, MER y el FIC.
+Un modelo de medida sobre muestras sintéticas, en Python y en C++ con los mismos pasos: espectro con ventana de Hann, nivel, frecuencia, armónicos con distorsión total y densidad de ruido, cada cifra con su incertidumbre declarada. Un generador sintético con semilla y una fuente de ruido portable hacen que una semilla dé el mismo bloque en los dos lenguajes, y una prueba de paridad comprueba que coinciden. Los parámetros están en un fichero de configuración. Con pruebas. En Python además demodula FM y mide la señal compuesta sobre muestras sintéticas. También escribe múltiplex DAB en ficheros IQ (no se transmite nada) y los mide: sincronización, ocupación, máscara de espectro, MER y el FIC. Las medidas usan NumPy.
 
 ## 📊 Estado del proyecto
 
