@@ -90,4 +90,16 @@ The API listens on `127.0.0.1`. To listen elsewhere, `token_sha256` has to hold 
 
 ## Speed
 
-The measurements are Python with [NumPy](THIRD_PARTY.md). A block of half a second takes about a second to measure on a desktop computer (times on arm64 below) and the next one starts `interval_s` (0.2 s) later, so the results are a sequence of snapshots, not a continuous watch.
+The measurements are Python with [NumPy](THIRD_PARTY.md). A block of half a second is measured in about a quarter of a second on an arm64 build machine (table below) and in up to about a second on a busy desktop computer; the next one starts `interval_s` (0.2 s) later, so the results are a sequence of snapshots, not a continuous watch.
+
+Time to measure one block on a 64-bit Arm build machine (GitHub `ubuntu-24.04-arm`, Python 3.11, synthetic signals, median of 5 runs). A Compute Module 5 has not been measured. The workflow `Time per block` measures it again with each change.
+
+| What | Signal in the block (s) | Time to measure it (s) |
+|---|---|---|
+| FM: whole block (1.024 MS/s) | 0.50 | 0.203 |
+| FM: spectrum | 0.50 | 0.012 |
+| FM: demodulation, RDS, distortion and mask | 0.50 | 0.191 |
+| FM: emission mask alone | 0.50 | 0.016 |
+| DAB: whole block (2.048 MS/s) | 0.50 | 0.231 |
+| DAB: spectrum | 0.50 | 0.022 |
+| DAB: demodulation and mask | 0.50 | 0.206 |
