@@ -32,7 +32,7 @@ GPL-3.0-or-later - see LICENSE
 
 ---
 
-**Ehrlicher Stand:** Dieses Repository ist ein Grundgerüst. Umgesetzt ist nur, was unten aufgeführt ist, und nichts lief auf echter SYNWAVE-Hardware.
+**Ehrlicher Stand:** Dieses Repository ist in einer frühen Phase. Umgesetzt ist nur, was unten aufgeführt ist, und nichts lief auf echter SYNWAVE-Hardware.
 
 ---
 
@@ -41,7 +41,7 @@ GPL-3.0-or-later - see LICENSE
 | | |
 |---|---|
 | Version | `0.0.2` |
-| Reifegrad | Grundgerüst |
+| Reifegrad | Frühe Phase |
 | Technik | C++20, Python 3.11+ |
 | Ziel | Linux auf dem Rechenmodul |
 | Lizenz | GPL-3.0-or-later |
@@ -69,7 +69,7 @@ Ein Messmodell für synthetische Abtastwerte, in Python und C++ mit denselben Sc
 
 | Punkt | Stand |
 |---|---|
-| Grundgerüst, Tests und CI | 🟡 |
+| Struktur, Tests und CI | 🟡 |
 | Funktionen | 🟡 |
 | Prüfung auf echter Hardware | 🔴 |
 

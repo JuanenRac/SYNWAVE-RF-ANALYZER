@@ -32,7 +32,7 @@ GPL-3.0-or-later - see LICENSE
 
 ---
 
-**État réel:** Ce dépôt est une ossature. Rien n'est implémenté au-delà de ce qui est indiqué ci-dessous, et rien n'a fonctionné sur du matériel SYNWAVE réel.
+**État réel:** Ce dépôt en est à ses débuts. Seul ce qui est indiqué ci-dessous est implémenté, et rien n'a fonctionné sur du matériel SYNWAVE réel.
 
 ---
 
@@ -41,7 +41,7 @@ GPL-3.0-or-later - see LICENSE
 | | |
 |---|---|
 | Version | `0.0.2` |
-| Maturité | Ossature |
+| Maturité | Phase initiale |
 | Technologies | C++20, Python 3.11+ |
 | Cible | Linux sur le module de calcul |
 | Licence | GPL-3.0-or-later |
@@ -69,7 +69,7 @@ Un modèle de mesure sur des échantillons synthétiques, en Python et en C++ av
 
 | Élément | État |
 |---|---|
-| Ossature, tests et CI | 🟡 |
+| Structure, tests et CI | 🟡 |
 | Fonctions | 🟡 |
 | Validation sur matériel réel | 🔴 |
 
