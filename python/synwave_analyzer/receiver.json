@@ -14,5 +14,7 @@
   "listen_host": "127.0.0.1",
   "listen_port": 8095,
   "token_sha256": "",
-  "rtl_sdr_command": ["rtl_sdr"]
+  "rtl_sdr_command": ["rtl_sdr"],
+  "detect_threshold_db": 10.0,
+  "detect_min_width_hz": 5000.0
 }

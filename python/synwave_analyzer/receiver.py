@@ -10,7 +10,7 @@ import json
 import math
 import re
 import subprocess
-from dataclasses import dataclass, fields, replace
+from dataclasses import MISSING, dataclass, fields, replace
 from pathlib import Path
 
 from .config import ConfigError
@@ -43,6 +43,10 @@ class ReceiverConfig:
     token_sha256: str
     #: Program and first arguments, as a list.
     rtl_sdr_command: list[str]
+    #: A signal is listed when its bins stand this far above the floor of the spectrum.
+    detect_threshold_db: float = 10.0
+    #: Narrower stretches are not listed (spurs, the spike at the centre of the receiver).
+    detect_min_width_hz: float = 5000.0
 
     def __post_init__(self) -> None:
         def need(ok: bool, name: str) -> None:
@@ -65,6 +69,8 @@ class ReceiverConfig:
         need(bool(self.listen_host), "listen_host")
         need(self.token_sha256 == "" or re.fullmatch(r"[0-9a-f]{64}", self.token_sha256) is not None, "token_sha256")
         need(bool(self.rtl_sdr_command), "rtl_sdr_command")
+        need(3 <= self.detect_threshold_db <= 60, "detect_threshold_db")
+        need(0 <= self.detect_min_width_hz <= 1_000_000, "detect_min_width_hz")
 
     @property
     def block_samples(self) -> int:
@@ -75,11 +81,14 @@ def parse(raw: object) -> ReceiverConfig:
     if not isinstance(raw, dict):
         raise ConfigError("the configuration has to be an object")
     names = {f.name: str(f.type) for f in fields(ReceiverConfig)}
-    unknown, missing = sorted(set(raw) - set(names)), sorted(set(names) - set(raw))
+    required = {f.name for f in fields(ReceiverConfig) if f.default is MISSING}
+    unknown, missing = sorted(set(raw) - set(names)), sorted(required - set(raw))
     if unknown or missing:
         raise ConfigError(f"unknown keys: {unknown}; missing keys: {missing}")
     values = {}
     for name, kind in names.items():
+        if name not in raw:
+            continue
         value = raw[name]
         if kind in ("int", "float"):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):

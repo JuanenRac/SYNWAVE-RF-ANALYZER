@@ -9,9 +9,28 @@ python -m synwave_analyzer synth demo.cu8                      # a SYNTHETIC rec
 python -m synwave_analyzer --frequency 98e6 capture air.cu8    # needs an RTL-SDR and the rtl_sdr program
 python -m synwave_analyzer measure demo.cu8
 python -m synwave_analyzer serve --synthetic                   # or --file demo.cu8, or --rtl
+python -m synwave_analyzer serve --rtl --log history.csv       # one CSV line for each block
+python -m synwave_analyzer sweep band.csv --start 87.5e6 --stop 108e6 --rtl
 ```
 
 Run them from `python/` with NumPy installed, or after `pip install .`, which installs it.
+
+`serve --synthetic` gives an FM station; with `--config synwave_analyzer/dab_receiver.json` (a frequency in band III) it gives a DAB multiplex with a test pattern. Both are marked as simulated.
+
+## Seeing it in SYNWAVE-SERVER, Studio and the screen
+
+The panels of the analyzer stay empty until the server is told where the analyzer is. With both on one computer, start `serve` and set `SYNWAVE_ANALYZER_URL=http://127.0.0.1:8095` for the server. The analyzer looks at one frequency, the one of its settings: one FM station or one DAB block.
+
+## Signals, traces and long periods
+
+- `signals` (in `/api/v1/analyzer`) lists what stands `detect_threshold_db` above the floor and is at least `detect_min_width_hz` wide: frequency, width, power, estimated signal to noise ratio, the band (`fm_broadcast`, `dab_band_iii`) and the DAB block. It finds energy, not stations: a spur of the receiver is listed too.
+- `spectrum` also carries `max_hold` and `average`, over the `trace_blocks` since the tuning last changed.
+- `channel.snr_estimate_db` is the power of the channel over the floor found outside it. An estimate: `null` when the channel does not stand out or leaves too little outside.
+- `--log` adds one line for each block, or for each failure, to a CSV file. The file is not rotated.
+
+## Sweep
+
+`sweep` covers a band wider than the receiver sees: one tuning after another, the middle three quarters of each kept. It writes `frequency_hz,level_dbfs,simulated` to a CSV file and prints the signals found. The tunings are not taken at the same time, and the bins at the centre of each are filled from their neighbours. It is a command; the HTTP API does not serve it. With `--synthetic` there is one station at `--frequency`.
 
 ## Recordings
 
@@ -19,7 +38,7 @@ Interleaved I and Q in a file ending in `.cu8` (what `rtl_sdr` writes), `.cs8`, 
 
 ## Settings
 
-`python/synwave_analyzer/receiver.json`, or another file with `--config`: frequency, sample rate, fixed gain (automatic gain is not offered, so that levels can be compared), ppm correction, block length, spectrum size, waterfall rows, channel width and where to listen. The tuner is set `tune_offset_hz` above the frequency looked at, away from the spike at the centre of the receiver.
+`python/synwave_analyzer/receiver.json`, or another file with `--config`: frequency, sample rate, fixed gain (automatic gain is not offered, so that levels can be compared), ppm correction, block length, spectrum size, waterfall rows, channel width, where to listen, and optionally `detect_threshold_db` and `detect_min_width_hz`. The tuner is set `tune_offset_hz` above the frequency looked at, away from the spike at the centre of the receiver.
 
 ## HTTP API
 
@@ -28,8 +47,8 @@ For SYNWAVE-SERVER and other clients. Only `GET`; no request changes anything.
 | Path | Answer |
 |---|---|
 | `/api/health` | name and version; no token |
-| `/api/v1/analyzer` | state, `clipped_fraction`, `overload` and the channel: power, peak, 99 % occupied bandwidth, floor |
-| `/api/v1/analyzer/spectrum` | `first_offset_hz` from the tuned frequency, `bin_hz` and one level for each bin |
+| `/api/v1/analyzer` | state, `clipped_fraction`, `overload` and the channel: power, peak, 99 % occupied bandwidth, floor, estimated SNR; `signals` |
+| `/api/v1/analyzer/spectrum` | `first_offset_hz` from the tuned frequency, `bin_hz` and one level for each bin, with `max_hold`, `average` and `trace_blocks` |
 | `/api/v1/analyzer/waterfall` | the spectra of the latest blocks, oldest first |
 | `/api/v1/analyzer/dab` | the DAB measurements of [DAB.md](DAB.md), when the frequency is in band III |
 | `/api/v1/analyzer/fm` | the figures of [FM_MEASUREMENTS.md](FM_MEASUREMENTS.md), the spectrum of the composite and RDS |

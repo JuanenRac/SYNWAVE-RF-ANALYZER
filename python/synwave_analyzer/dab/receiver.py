@@ -32,6 +32,10 @@ from .tables import (
 EARLY = 48
 #: Largest frequency error looked for, in carriers of 1 kHz.
 MAX_CARRIER_ERROR = 40
+#: Samples of the impulse response given before and after the strongest path (the guard interval is 504).
+IMPULSE_EARLY = 128
+IMPULSE_LATE = 640
+CONSTELLATION_POINTS = 384
 
 
 class NoSignal(MeasureError):
@@ -48,6 +52,8 @@ class Sync:
     null_depth_db: float
     #: How far the phase reference stands out of the rest of its correlation.
     reference_peak_db: float
+    #: Level of the channel impulse response against its strongest path, from IMPULSE_EARLY samples before it.
+    impulse_db: tuple[float, ...] = ()
 
 
 def find_null(samples: Sequence[complex]) -> tuple[int, float]:
@@ -119,7 +125,9 @@ def synchronise(samples: Sequence[complex]) -> Sync:
         start += TF
     if start + TF > len(samples) + GUARD:
         raise NoSignal("the recording holds no whole transmission frame")
-    return Sync(start, (whole + fine) * SAMPLE_RATE_HZ / TU, depth, ratio)
+    top = max(response[peak] ** 2, 1e-30)
+    impulse = tuple(round(max(-60.0, db(response[(peak + i) % TU] ** 2 / top)), 1) for i in range(-IMPULSE_EARLY, IMPULSE_LATE))
+    return Sync(start, (whole + fine) * SAMPLE_RATE_HZ / TU, depth, ratio, impulse)
 
 
 def demodulate(samples: Sequence[complex], sync: Sync, start: int) -> list[list[complex]]:
@@ -193,6 +201,26 @@ def modulation_error_ratio_db(level: Sequence[Sequence[complex]]) -> float:
     return db(signal) - db(error)
 
 
+def null_noise(samples: Sequence[complex], sync: Sync, start: int) -> float:
+    """Mean power on the carriers during the null symbol of the frame beginning at `start`: what is not the multiplex."""
+    carriers = sync.frequency_offset_hz * TU / SAMPLE_RATE_HZ
+    block = _derotate(samples, start + (TNULL - TU) // 2, TU, carriers)
+    if len(block) < TU:
+        raise NoSignal("the recording ends inside a transmission frame")
+    indices = np.array([k % TU for k, _ in phase_reference()])
+    return float((np.abs(np.fft.fft(block)[indices]) ** 2).mean())
+
+
+def constellation(steps: Sequence[Sequence[complex]], points: int = CONSTELLATION_POINTS) -> dict:
+    """A spread sample of the differential symbols of a frame, scaled to a mean size of one."""
+    values = np.asarray(steps, dtype=np.complex128).ravel()
+    picked = values[np.linspace(0, len(values) - 1, points).astype(int)]
+    size = float(np.abs(picked).mean())
+    if size > 0:
+        picked = picked / size
+    return {"i": np.round(picked.real, 3).tolist(), "q": np.round(picked.imag, 3).tolist()}
+
+
 def decode_fic(steps: Sequence[Sequence[complex]], multiplex: Multiplex) -> None:
     """The twelve FIBs of a frame, from its first three differential symbols."""
     table = frequency_interleaver()
@@ -226,8 +254,14 @@ def analyse(samples: Sequence[complex], sample_rate_hz: float, offset_hz: float 
         sync = synchronise(base)
         multiplex = Multiplex()
         ratios, start, level_steps = [], sync.start, []
+        noise, signal, points = [], [], None
         while len(ratios) < max_frames and start + TNULL + SYMBOLS * TS <= len(base) + EARLY:
-            steps, level, turn = differential(demodulate(base, sync, start))
+            symbols = demodulate(base, sync, start)
+            noise.append(null_noise(base, sync, start))
+            signal.append(float((np.abs(np.asarray(symbols)) ** 2).mean()))
+            steps, level, turn = differential(symbols)
+            if points is None:
+                points = constellation(steps)
             ratios.append(modulation_error_ratio_db(level))
             level_steps.append(turn)
             decode_fic(steps, multiplex)
@@ -243,6 +277,9 @@ def analyse(samples: Sequence[complex], sample_rate_hz: float, offset_hz: float 
     powers = (np.abs(np.asarray(symbols)) ** 2).mean(axis=0).tolist()
     middle = sorted(powers)[CARRIERS // 2]
     spectrum = power_spectrum(samples, sample_rate_hz, 2048 * factor, averages)
+    quiet, loud = sum(noise) / len(noise), sum(signal) / len(signal)
+    # Without any noise (an ideal file) or without anything above it there is no ratio to give.
+    snr = round(db((loud - quiet) / quiet), 2) if quiet > loud * 1e-9 and loud > quiet else None
     inside = sorted(
         (spectrum.first_offset_hz + i * spectrum.bin_hz - offset, p) for i, p in enumerate(spectrum.power))
     total = sum(p for _, p in inside)
@@ -269,6 +306,10 @@ def analyse(samples: Sequence[complex], sample_rate_hz: float, offset_hz: float 
             "null_depth_db": round(sync.null_depth_db, 2),
         },
         "mer_db": round(sum(ratios) / len(ratios), 2),
+        "snr_db": snr,
+        "impulse_response": {"step_us": 1e6 / SAMPLE_RATE_HZ, "first_us": -IMPULSE_EARLY * 1e6 / SAMPLE_RATE_HZ,
+                             "level_db": list(sync.impulse_db)},
+        "constellation": points,
         "mask": mask_report(spectrum, offset),
         "multiplex": multiplex.document(),
     }
