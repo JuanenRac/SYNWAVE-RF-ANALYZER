@@ -25,6 +25,10 @@ RDS_BAND_HZ = (54600.0, 59400.0)
 MAX_DEVIATION_HZ = 75000.0
 REFERENCE_DEVIATION_HZ = 19000.0
 BS412_WINDOW_S = 60.0
+#: The pilot is correlated in pieces this long, so a station a few hertz off 19 kHz still reads right.
+PILOT_SEGMENT_S = 0.025
+#: Below this peak deviation there is no pilot to speak of, and no frequency is given for it.
+MIN_PILOT_HZ = 1000.0
 MIN_SAMPLE_RATE_HZ = 256000.0
 MIN_BLOCK = 4096
 
@@ -42,7 +46,10 @@ class FmMeasurement:
     #: False when the block is shorter than the 60 s over which BS.412 averages.
     bs412_window_complete: bool
     over_deviation: bool
-    simulated: bool = True
+    #: None without a pilot, or with a block too short to tell.
+    pilot_frequency_hz: float | None = None
+    #: None when nobody knows where the samples came from.
+    simulated: bool | None = True
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -60,7 +67,23 @@ def demodulate(samples: Sequence[complex], sample_rate_hz: float) -> list[float]
     return [cmath.phase(b * a.conjugate()) * scale for a, b in zip(samples, samples[1:])]
 
 
-def analyse(samples: Sequence[complex], sample_rate_hz: float) -> FmMeasurement:
+def pilot(mpx: Sequence[float], sample_rate_hz: float) -> tuple[float, float | None]:
+    """(peak deviation, frequency) of the 19 kHz pilot."""
+    size = min(len(mpx), round(PILOT_SEGMENT_S * sample_rate_hz))
+    window = hann(size)
+    weight = sum(window)
+    step = -2j * math.pi * PILOT_HZ / sample_rate_hz
+    sums = []
+    for start in range(0, len(mpx) - size + 1, size):
+        sums.append(sum(mpx[start + i] * window[i] * cmath.exp(step * (start + i)) for i in range(size)))
+    amplitude = 2.0 * sum(abs(s) for s in sums) / len(sums) / weight
+    if amplitude < MIN_PILOT_HZ or len(sums) < 2:
+        return amplitude, None
+    turn = cmath.phase(sum(b * a.conjugate() for a, b in zip(sums, sums[1:])))
+    return amplitude, PILOT_HZ + turn * sample_rate_hz / (2.0 * math.pi * size)
+
+
+def analyse(samples: Sequence[complex], sample_rate_hz: float, *, simulated: bool | None = True) -> FmMeasurement:
     frequency = demodulate(samples, sample_rate_hz)
     if len(frequency) < MIN_BLOCK:
         raise MeasureError(f"at least {MIN_BLOCK + 1} samples are needed")
@@ -71,12 +94,7 @@ def analyse(samples: Sequence[complex], sample_rate_hz: float) -> FmMeasurement:
     n = 1 << (len(mpx).bit_length() - 1)
     window = hann(n)
     windowed = [v * w for v, w in zip(mpx, window)]
-    step = cmath.exp(-2j * math.pi * PILOT_HZ / sample_rate_hz)
-    rotor, total = 1 + 0j, 0j
-    for value in windowed:
-        total += value * rotor
-        rotor *= step
-    pilot = 2.0 * abs(total) / sum(window)
+    pilot_deviation, pilot_frequency = pilot(mpx, sample_rate_hz)
 
     spectrum = fft(windowed)
     norm = n * sum(w * w for w in window)
@@ -92,13 +110,15 @@ def analyse(samples: Sequence[complex], sample_rate_hz: float) -> FmMeasurement:
     return FmMeasurement(
         carrier_offset_hz=offset,
         peak_deviation_hz=peak,
-        pilot_deviation_hz=pilot,
+        pilot_deviation_hz=pilot_deviation,
         stereo_band_rms_hz=band_rms(*STEREO_BAND_HZ),
         rds_band_rms_hz=band_rms(*RDS_BAND_HZ),
         mpx_power_dbr=10.0 * math.log10(mean_square / reference) if mean_square > 0.0 else None,
         duration_s=duration,
         bs412_window_complete=duration >= BS412_WINDOW_S,
         over_deviation=peak > MAX_DEVIATION_HZ,
+        pilot_frequency_hz=pilot_frequency,
+        simulated=simulated,
     )
 
 
@@ -113,10 +133,12 @@ def synthesize_fm(
     pilot_hz: float = 0.0,
     rds_hz: float = 0.0,
     offset_hz: float = 0.0,
+    extra: Sequence[float] | None = None,
 ) -> list[complex]:
     """Complex samples of an FM carrier at baseband. Each *_hz amplitude is the peak deviation of that part.
 
     `difference_hz` is the L-R part on the suppressed 38 kHz subcarrier, `rds_hz` a pair of tones around 57 kHz.
+    `extra` adds its own deviation to each sample, for instance the RDS signal of rds.waveform.
     """
     out = []
     angle = 0.0
@@ -129,6 +151,8 @@ def synthesize_fm(
             + pilot_hz * math.sin(2.0 * math.pi * PILOT_HZ * t)
             + rds_hz * math.sin(2.0 * math.pi * 1187.5 * t) * math.sin(2.0 * math.pi * 3.0 * PILOT_HZ * t)
         )
+        if extra is not None:
+            deviation += extra[i]
         angle += 2.0 * math.pi * deviation / sample_rate_hz
         out.append(cmath.exp(1j * angle))
     return out

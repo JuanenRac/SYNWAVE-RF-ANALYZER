@@ -1,0 +1,142 @@
+# =============================================================================
+# SYNWAVE - python/synwave_analyzer/receiver.py
+# Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+# GPL-3.0-or-later - see LICENSE
+# =============================================================================
+"""Settings of the receiving side (receiver.json) and capture with the `rtl_sdr` program. Reception only."""
+from __future__ import annotations
+
+import json
+import math
+import re
+import subprocess
+from dataclasses import dataclass, fields, replace
+from pathlib import Path
+
+from .config import ConfigError
+from .iq import IqBlock, decode
+from .measure import MeasureError
+
+DEFAULT_PATH = Path(__file__).with_name("receiver.json")
+
+
+@dataclass(frozen=True)
+class ReceiverConfig:
+    #: Frequency to look at.
+    frequency_hz: int
+    sample_rate_hz: int
+    #: Fixed tuner gain. Automatic gain is not offered: levels would not be comparable.
+    gain_db: float
+    ppm: int
+    #: The tuner is set this far above `frequency_hz`, away from the spike every direct-conversion receiver has at its centre.
+    tune_offset_hz: int
+    device_index: int
+    block_seconds: float
+    fft_size: int
+    averages: int
+    waterfall_rows: int
+    channel_width_hz: float
+    interval_s: float
+    listen_host: str
+    listen_port: int
+    #: SHA-256 of the bearer token, lower-case hexadecimal; empty for none, which is only accepted on this computer.
+    token_sha256: str
+    #: Program and first arguments, as a list.
+    rtl_sdr_command: list[str]
+
+    def __post_init__(self) -> None:
+        def need(ok: bool, name: str) -> None:
+            if not ok:
+                raise ConfigError(f"{name} is out of range")
+
+        need(24_000_000 <= self.frequency_hz <= 1_766_000_000, "frequency_hz")
+        need(225_001 <= self.sample_rate_hz <= 300_000 or 900_001 <= self.sample_rate_hz <= 2_400_000, "sample_rate_hz")
+        need(0 < self.gain_db <= 50, "gain_db")
+        need(-1000 <= self.ppm <= 1000, "ppm")
+        need(abs(self.tune_offset_hz) + self.channel_width_hz / 2 <= self.sample_rate_hz / 2, "tune_offset_hz")
+        need(self.device_index >= 0, "device_index")
+        need(0.05 <= self.block_seconds <= 70, "block_seconds")
+        need(self.fft_size in (256, 512, 1024, 2048, 4096), "fft_size")
+        need(1 <= self.averages <= 256, "averages")
+        need(1 <= self.waterfall_rows <= 600, "waterfall_rows")
+        need(self.channel_width_hz > 0, "channel_width_hz")
+        need(0.1 <= self.interval_s <= 3600, "interval_s")
+        need(0 <= self.listen_port <= 65535, "listen_port")
+        need(bool(self.listen_host), "listen_host")
+        need(self.token_sha256 == "" or re.fullmatch(r"[0-9a-f]{64}", self.token_sha256) is not None, "token_sha256")
+        need(bool(self.rtl_sdr_command), "rtl_sdr_command")
+
+    @property
+    def block_samples(self) -> int:
+        return int(self.sample_rate_hz * self.block_seconds)
+
+
+def parse(raw: object) -> ReceiverConfig:
+    if not isinstance(raw, dict):
+        raise ConfigError("the configuration has to be an object")
+    names = {f.name: str(f.type) for f in fields(ReceiverConfig)}
+    unknown, missing = sorted(set(raw) - set(names)), sorted(set(names) - set(raw))
+    if unknown or missing:
+        raise ConfigError(f"unknown keys: {unknown}; missing keys: {missing}")
+    values = {}
+    for name, kind in names.items():
+        value = raw[name]
+        if kind in ("int", "float"):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise ConfigError(f"{name} has to be a finite number")
+            if kind == "int" and int(value) != value:
+                raise ConfigError(f"{name} has to be a whole number")
+            values[name] = int(value) if kind == "int" else float(value)
+        elif kind == "str":
+            if not isinstance(value, str):
+                raise ConfigError(f"{name} has to be a text")
+            values[name] = value
+        else:
+            if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
+                raise ConfigError(f"{name} has to be a list of texts")
+            values[name] = list(value)
+    return ReceiverConfig(**values)
+
+
+def load(path: Path | str = DEFAULT_PATH, **overrides: object) -> ReceiverConfig:
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ConfigError(f"cannot read {path}: {error}") from error
+    config = parse(raw)
+    given = {k: v for k, v in overrides.items() if v is not None}
+    return replace(config, **given) if given else config
+
+
+def capture_command(config: ReceiverConfig, count: int) -> list[str]:
+    return [
+        *config.rtl_sdr_command,
+        "-d", str(config.device_index),
+        "-f", str(config.frequency_hz + config.tune_offset_hz),
+        "-s", str(config.sample_rate_hz),
+        "-g", f"{config.gain_db:g}",
+        "-p", str(config.ppm),
+        "-n", str(count),
+        "-",
+    ]
+
+
+def capture_bytes(config: ReceiverConfig, count: int | None = None) -> bytes:
+    """Raw cu8 bytes of one block. Fails rather than return less than was asked."""
+    count = config.block_samples if count is None else count
+    try:
+        done = subprocess.run(capture_command(config, count), capture_output=True, check=False,
+                              timeout=15.0 + 2.0 * count / config.sample_rate_hz)
+    except FileNotFoundError as error:
+        raise MeasureError("rtl_sdr was not found: install the rtl-sdr package") from error
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise MeasureError(f"rtl_sdr did not run: {error}") from error
+    if done.returncode != 0 or len(done.stdout) < 2 * count:
+        lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise MeasureError(f"rtl_sdr gave {len(done.stdout) // 2} of {count} samples: {lines[-1] if lines else 'no message'}")
+    return done.stdout[: 2 * count]
+
+
+def capture(config: ReceiverConfig, count: int | None = None) -> IqBlock:
+    samples, clipped = decode(capture_bytes(config, count), "cu8")
+    return IqBlock(samples, float(config.sample_rate_hz), float(config.frequency_hz + config.tune_offset_hz), "rtl-sdr", clipped)

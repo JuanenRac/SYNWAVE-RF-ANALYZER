@@ -15,6 +15,8 @@ import math
 import statistics
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
+from operator import add, mul, sub
 
 from .config import AnalyzerConfig
 
@@ -26,20 +28,33 @@ class MeasureError(ValueError):
     """The block cannot be measured."""
 
 
+@lru_cache(maxsize=32)
+def _twiddles(size: int) -> list[complex]:
+    return [cmath.exp(-2j * math.pi * k / size) for k in range(size // 2)]
+
+
 def fft(values: Sequence[complex]) -> list[complex]:
     """Radix-2 FFT; the length has to be a power of two."""
     n = len(values)
     if n & (n - 1) or n == 0:
         raise MeasureError("the length has to be a power of two")
-    if n == 1:
-        return [complex(values[0])]
-    even = fft(values[0::2])
-    odd = fft(values[1::2])
-    out = [0j] * n
-    for k in range(n // 2):
-        twiddle = cmath.exp(-2j * math.pi * k / n) * odd[k]
-        out[k] = even[k] + twiddle
-        out[k + n // 2] = even[k] - twiddle
+    out = [complex(values[0])]
+    if n > 1:
+        order = [0]
+        while len(order) < n:
+            order = [2 * i for i in order] + [2 * i + 1 for i in order]
+        out = [complex(values[i]) for i in order]
+    size = 2
+    while size <= n:
+        half = size // 2
+        twiddles = _twiddles(size)
+        for start in range(0, n, size):
+            middle = start + half
+            low = out[start:middle]
+            high = list(map(mul, twiddles, out[middle : start + size]))
+            out[start:middle] = map(add, low, high)
+            out[middle : start + size] = map(sub, low, high)
+        size *= 2
     return out
 
 

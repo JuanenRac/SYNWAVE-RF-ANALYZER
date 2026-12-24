@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- IQ recordings (`iq.py`): `.cu8`, `.cs8`, `.cs16` and `.cf32` with a `.json` file beside each that says the sample rate, the tuned frequency and the origin, so that synthetic data is always marked as simulated and a file of unknown origin as neither.
+- Capture with an RTL-SDR through the `rtl_sdr` program (`receiver.py`, `receiver.json`), with a fixed gain; a short or failed capture is an error. Not tried with a real receiver.
+- Averaged spectrum, waterfall and channel figures (power, peak, occupied bandwidth, floor, clipping), all in dB relative to full scale and uncalibrated (`spectrum.py`).
+- Read-only HTTP API for the server and other clients (`service.py`): state, spectrum, waterfall and FM; on this computer only unless a token is set. Command line `python -m synwave_analyzer` with `synth`, `capture`, `measure` and `serve`. See `docs/RECEIVER.md`.
+- RDS decoding (PI, name, radiotext, PTY, TP, TA), pilot frequency, spectrum of the composite and a carrier check, so that noise is never read as a station.
+
+### Changed
+
+- The FFT of the Python model works in place of recursion, with the same operations and several times faster.
+- The pilot is correlated in short pieces, so a few hertz off 19 kHz no longer lowers its reading.
+
 - README (eight languages): the quick facts give the number of automated tests. The list of repositories includes SYNWAVE-IOS.
 
 ### Changed
