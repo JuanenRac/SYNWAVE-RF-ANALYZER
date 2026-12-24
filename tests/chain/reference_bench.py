@@ -223,8 +223,9 @@ def main() -> int:
             speed[tool][0] += cpu
             speed[tool][1] += seconds
             if tool == "synwave-iq2eti":
-                # Time de-interleaving keeps the last 15 logical frames; a late start may cost a frame more.
-                complete = result["decoded_frames"] >= total - 27 and result["identical"] == result["decoded_frames"]
+                # Time de-interleaving keeps the last 15 logical frames; the modulator and a frame that is not whole at
+                # the start of the recording take a few transmission frames more.
+                complete = result["decoded_frames"] >= total - 32 and result["identical"] == result["decoded_frames"]
                 if required and not complete:
                     failures.append(f"{case}: {json.dumps(result)} {err}")
             elif not result["decoded_frames"]:

@@ -28,7 +28,30 @@ On air go the FIC and the sub-channels, and those come back byte for byte. What 
 
 The workflow `iq2eti.yml` builds multiplexes with ODR-DabMux, modulates them with ODR-DabMod, adds noise, frequency and clock error, echoes and an interfering carrier with a fixed seed, decodes the recordings and compares every byte. It does the same with the model of the modulator of SYNWAVE-FPGA, and runs two other demodulators, dab2eti (dabtools) and eti-cmdline (eti-stuff), on the same recordings. None of their code is in this repository; they are fetched and run by the workflow.
 
-RESULTS
+Measured in GitHub Actions on recordings of 12 s (501 logical frames of 24 ms), five sub-channels unless said. A cell is the number of logical frames whose sub-channel data came out without one wrong byte, and the frames that were written; a demodulator is not marked down for numbering its frames otherwise. SNR is signal over noise in the whole 2.048 MHz.
+
+| Case | synwave-iq2eti | dab2eti | eti-cmdline |
+|---|---|---|---|
+| Clean recording | 477 of 477 | 432 of 432 | 346 of 360 |
+| SNR 5 dB | 222 of 477 | 0 of 148 | 54 of 352 |
+| SNR 6 dB | 461 of 477 | nothing | 286 of 352 |
+| SNR 7 dB | 477 of 477 | 4 of 88 | 334 of 352 |
+| SNR 10 dB | 477 of 477 | 282 of 308 | 339 of 352 |
+| SNR 12 dB | 477 of 477 | 306 of 308 | 339 of 352 |
+| Frequency error of 5 kHz | 477 of 477 | 344 of 344 | 339 of 352 |
+| Frequency error of 35 kHz (above / below) | 477 / 477 | nothing / nothing | 339 of 352 / 255 of 268 |
+| Frequency error of 100 or 190 kHz | 477 of 477 | nothing | nothing |
+| Sample clock 100 ppm off (slow / fast receiver) | 473 / 477, all right | 139 of 432 / 358 of 376 | 344 of 360 / 342 of 359 |
+| Echo of 200 us at -3 dB | 477 of 477 | 425 of 432 | 343 of 360 |
+| Echo of 100 us as strong as the signal | 477 of 477 | nothing | 155 of 360 |
+| Multiplex filled to 864 capacity units | 473 of 473 | 344 of 344 | 337 of 348 |
+| Model of the SYNWAVE-FPGA modulator | 485 of 485 | 0 of 440 | 347 of 401 |
+| Same, 10 dB, frequency and clock error | 485 of 485 | 0 of 232 | 92 of 108 |
+| Processor seconds for each second of signal, all cases | 0.049 | 0.135 | 0.624 |
+
+In every case of the bench synwave-iq2eti gives at least as many right frames as the other two, and every frame it writes is right from 7 dB on. Sub-channels of both sets of equal protection and all 64 profiles of unequal protection are among the cases.
+
+Read it with these limits in mind. The other two are made to be used live with a radio: they take one to six seconds to lock, which counts against them on a short recording. dab2eti reads only from a tuner, so a stand-in library hands it the recording and imitates retuning; with a real tuner its frequency figures may differ. Their processor time includes what they do while they wait. welle.io has not been measured. These are computer figures; the speed on the compute module has not been measured.
 
 ## Limits
 
