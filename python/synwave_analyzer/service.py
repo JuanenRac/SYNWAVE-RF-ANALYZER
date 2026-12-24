@@ -3,7 +3,10 @@
 # Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 # GPL-3.0-or-later - see LICENSE
 # =============================================================================
-"""Acquire blocks, keep the last results and answer them over HTTP. Read-only: no request changes anything.
+"""Acquire blocks, keep the last results and answer them over HTTP. Reception only.
+
+The one thing a client can change is where the receiver listens (frequency, width, gain), with `POST .../tuning`;
+nothing here can transmit.
 
 Clients (SYNWAVE-SERVER is the intended one) get JSON. A value that was not measured is null, never zero; when a capture
 fails the last results stay, marked stale, with their age.
@@ -14,10 +17,12 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import math
 import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -40,14 +45,62 @@ LEVEL_UNIT = "dBFS"
 #: Band III, where the DAB measurements are made.
 DAB_BAND_HZ = (174_000_000.0, 240_000_000.0)
 Source = Callable[[], IqBlock]
+#: Gives the source of blocks of some settings; None where the receiver cannot be tuned (a recording).
+Tuner = Callable[[ReceiverConfig], Source]
+#: The widths (sample rates of the receiver) a client may ask for.
+TUNING_SPANS_HZ = (1_024_000, 1_536_000, 2_048_000, 2_400_000)
+TUNING_KEYS = ("frequency_hz", "sample_rate_hz", "gain_db")
+TUNING_BODY_MAX = 1024
+DAB_CHANNEL_HZ = 1_536_000
+FM_CHANNEL_HZ = 200_000
+FM_TUNE_OFFSET_HZ = 250_000
+
+
+class NotTunable(RuntimeError):
+    """This analyzer plays something that cannot be tuned."""
+
+
+def in_dab_band(frequency_hz: float) -> bool:
+    return DAB_BAND_HZ[0] <= frequency_hz <= DAB_BAND_HZ[1]
+
+
+def retuned(config: ReceiverConfig, changes: object) -> ReceiverConfig:
+    """`config` with the frequency, width or gain of `changes`; the channel and the tuner offset follow the band."""
+    if not isinstance(changes, dict) or not changes or set(changes) - set(TUNING_KEYS):
+        raise ConfigError(f"one or more of {', '.join(TUNING_KEYS)} and nothing else")
+    values: dict = {}
+    for name, value in changes.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ConfigError(f"{name} has to be a finite number")
+        if name != "gain_db" and int(value) != value:
+            raise ConfigError(f"{name} has to be a whole number")
+        values[name] = float(value) if name == "gain_db" else int(value)
+    rate = values.get("sample_rate_hz", config.sample_rate_hz)
+    if "sample_rate_hz" in values and rate not in TUNING_SPANS_HZ:
+        raise ConfigError(f"sample_rate_hz has to be one of {', '.join(map(str, TUNING_SPANS_HZ))}")
+    dab = in_dab_band(values.get("frequency_hz", config.frequency_hz))
+    width, offset = config.channel_width_hz, config.tune_offset_hz
+    if dab != in_dab_band(config.frequency_hz):
+        width = float(DAB_CHANNEL_HZ if dab else FM_CHANNEL_HZ)
+        offset = 0 if dab else FM_TUNE_OFFSET_HZ
+    width = min(width, float(rate))
+    room = int((rate - width) // 2)
+    offset = max(-room, min(room, offset))
+    return replace(config, **values, channel_width_hz=width, tune_offset_hz=offset)
 
 
 class Analyzer:
     """The results of the latest block of a source."""
 
-    def __init__(self, config: ReceiverConfig, source: Source, clock: Callable[[], float] = time.time) -> None:
+    def __init__(self, config: ReceiverConfig, source: Source, clock: Callable[[], float] = time.time,
+                 tuner: Tuner | None = None) -> None:
         self.config = config
         self.source = source
+        self.tuner = tuner
+        #: Settings asked for and not yet taken by the acquisition thread.
+        self.pending: ReceiverConfig | None = None
+        #: Set to start the next block without waiting out the interval.
+        self.wake = threading.Event()
         self.clock = clock
         self.lock = threading.Lock()
         #: RDS read so far, kept between blocks. Only the acquisition thread touches it.
@@ -115,17 +168,22 @@ class Analyzer:
 
     def step(self) -> bool:
         """One block: True when it was measured."""
+        self._take_tuning()
         started = self.clock()
         try:
             result = self.process(self.source())
         except (MeasureError, ConfigError) as error:
             with self.lock:
-                self.error = str(error)
+                if self.pending is None:
+                    self.error = str(error)
             self._write_log(None, str(error))
             return False
         power = np.asarray(self.last_power)
         key = (result["center_hz"], result["sample_rate_hz"], len(power), result["origin"])
         with self.lock:
+            # A block of the old tuning is not shown as one of the new.
+            if self.pending is not None:
+                return False
             if key != self.trace_key or self.peak_power is None:
                 self.trace_key, self.peak_power, self.sum_power, self.trace_blocks = key, power, power, 1
             else:
@@ -154,10 +212,46 @@ class Analyzer:
             with self.lock:
                 self.error = f"the log cannot be written: {failure.strerror}"
 
+    def retune(self, changes: object) -> dict:
+        """Ask for another frequency, width or gain; it applies from the next block. Reception only."""
+        if self.tuner is None:
+            raise NotTunable("a recording cannot be tuned")
+        with self.lock:
+            self.pending = retuned(self.pending or self.config, changes)
+            # What was measured belongs to the old tuning.
+            self.latest, self.error = None, None
+            self.rows.clear()
+            answer = self._tuning()
+        self.wake.set()
+        return answer
+
+    def _take_tuning(self) -> None:
+        with self.lock:
+            config, self.pending = self.pending, None
+        if config is None or self.tuner is None:
+            return
+        self.config, self.source = config, self.tuner(config)
+        self.station, self.mpx_power = RdsData(), MpxPowerWindow()
+        with self.lock:
+            self.trace_key = ()
+
+    def _tuning(self) -> dict:
+        config = self.pending or self.config
+        return {
+            "tunable": self.tuner is not None,
+            "frequency_hz": config.frequency_hz,
+            "sample_rate_hz": config.sample_rate_hz,
+            "gain_db": config.gain_db,
+            "spans_hz": list(TUNING_SPANS_HZ),
+        }
+
     def run(self, stop: threading.Event) -> None:
         while not stop.is_set():
             self.step()
-            stop.wait(self.config.interval_s)
+            end = time.monotonic() + self.config.interval_s
+            while not stop.is_set() and not self.wake.is_set() and (left := end - time.monotonic()) > 0:
+                stop.wait(min(left, 0.05))
+            self.wake.clear()
 
     def _header(self) -> dict:
         age = None if self.latest is None else max(0.0, self.clock() - self.taken_at)
@@ -184,7 +278,8 @@ class Analyzer:
                 return {"status": "ok", "name": "synwave-rf-analyzer", "version": __version__}
             if path == API:
                 extra = ("center_hz", "frequency_hz", "sample_rate_hz", "clipped_fraction", "overload", "channel", "signals")
-                return {**head, "receive_only": True, **{k: None if latest is None else latest[k] for k in extra}}
+                return {**head, "receive_only": True, "tuning": self._tuning(),
+                        **{k: None if latest is None else latest[k] for k in extra}}
             if path == API + "/spectrum":
                 data = None if latest is None else {"center_hz": latest["center_hz"], **latest["spectrum"]}
                 return {**head, "spectrum": data}
@@ -238,6 +333,37 @@ def make_server(analyzer: Analyzer) -> ThreadingHTTPServer:
                     return
             body = analyzer.answer(path)
             self.reply(404 if body is None else 200, {"error": "not_found"} if body is None else body)
+
+        def do_POST(self) -> None:  # noqa: N802 - name required by http.server
+            if config.token_sha256:
+                token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+                digest = hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
+                if not hmac.compare_digest(digest, config.token_sha256):
+                    self.reply(401, {"error": "unauthorized"})
+                    return
+            # Without a token only this computer listens: a page of another site that points here has another Host.
+            elif not is_loopback(self.headers.get("Host", "").rsplit(":", 1)[0].strip("[]")):
+                self.reply(403, {"error": "forbidden"})
+                return
+            if self.path != API + "/tuning":
+                self.reply(404, {"error": "not_found"})
+                return
+            # A form of a web page cannot send this type without asking first, and nothing here says yes to that.
+            if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+                self.reply(415, {"error": "unsupported_media_type"})
+                return
+            length = self.headers.get("Content-Length", "")
+            if not (length.isascii() and length.isdigit()) or int(length) > TUNING_BODY_MAX:
+                self.reply(413, {"error": "too_large"})
+                return
+            try:
+                tuning = analyzer.retune(json.loads(self.rfile.read(int(length))))
+            except NotTunable as error:
+                self.reply(409, {"error": "not_tunable", "message": str(error)})
+            except (ConfigError, ValueError, RecursionError) as error:
+                self.reply(400, {"error": "invalid", "message": str(error)})
+            else:
+                self.reply(200, {"tuning": tuning})
 
         def log_message(self, format: str, *args: object) -> None:
             pass

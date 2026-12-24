@@ -10,7 +10,7 @@
   "averages": 64,
   "waterfall_rows": 60,
   "channel_width_hz": 200000.0,
-  "interval_s": 2.0,
+  "interval_s": 0.2,
   "listen_host": "127.0.0.1",
   "listen_port": 8095,
   "token_sha256": "",
