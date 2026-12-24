@@ -1,0 +1,18 @@
+{
+  "frequency_hz": 98000000,
+  "sample_rate_hz": 1024000,
+  "gain_db": 20.0,
+  "ppm": 0,
+  "tune_offset_hz": 250000,
+  "device_index": 0,
+  "block_seconds": 0.5,
+  "fft_size": 1024,
+  "averages": 64,
+  "waterfall_rows": 60,
+  "channel_width_hz": 200000.0,
+  "interval_s": 2.0,
+  "listen_host": "127.0.0.1",
+  "listen_port": 8095,
+  "token_sha256": "",
+  "rtl_sdr_command": ["rtl_sdr"]
+}

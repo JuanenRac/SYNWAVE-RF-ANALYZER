@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "synwave-analyzer"
 version = "0.0.2"
-description = "Level measurements on synthetic samples"
+description = "Receive-only level, spectrum and FM measurements"
 requires-python = ">=3.11"
 license = "GPL-3.0-or-later"
 dependencies = []
@@ -14,4 +14,4 @@ dependencies = []
 where = ["python"]
 
 [tool.setuptools.package-data]
-synwave_analyzer = ["analyzer.json"]
+synwave_analyzer = ["analyzer.json", "receiver.json"]
