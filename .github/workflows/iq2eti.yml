@@ -1,0 +1,70 @@
+# =============================================================================
+# SYNWAVE - Bench of the DAB demodulator against references
+# Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+# GPL-3.0-or-later - see LICENSE
+# =============================================================================
+# Belongs to this repository alone; ci.yml is written by SYNWAVE-DOCS.
+
+name: DAB demodulator bench
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/iq2eti.yml"
+      - "CMakeLists.txt"
+      - "include/synwave/dab/**"
+      - "tools/iq2eti.cpp"
+      - "tests/chain/**"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/iq2eti.yml"
+      - "CMakeLists.txt"
+      - "include/synwave/dab/**"
+      - "tools/iq2eti.cpp"
+      - "tests/chain/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  bench:
+    name: Multiplexer, modulators, demodulators, byte by byte
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the model of the modulator of SYNWAVE-FPGA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: JuanenRac/SYNWAVE-FPGA
+          ref: 21fe24ca439449364025e5a50128bc7e3bd47378 # main
+          path: build/fpga
+          persist-credentials: false
+      - name: Install the reference tools and the libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes odr-dabmux odr-dabmod python3-numpy librtlsdr-dev libfftw3-dev libsndfile1-dev libsamplerate0-dev
+      - name: Build the demodulator and the vectors of the model
+        run: |
+          cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/release --target synwave-iq2eti -j 2
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -Ibuild/fpga/tb/model -o build/fpga_vectors tests/chain/fpga_vectors.cpp
+      - name: Build the demodulators to compare with
+        run: bash tests/chain/build_others.sh build/others
+      - name: Run the bench
+        run: >
+          /usr/bin/python3 -u tests/chain/reference_bench.py --ours build/release/synwave-iq2eti --work build/bench
+          --fpga-model build/fpga_vectors --dab2eti "$PWD/build/others/dab2eti_file.sh"
+          --eti-cmdline "$PWD/build/others/eti-build/eti-cmdline-rawfiles" --report build/report.md
+      - name: Show the comparison
+        if: always()
+        run: test ! -f build/report.md || cat build/report.md >> "$GITHUB_STEP_SUMMARY"
