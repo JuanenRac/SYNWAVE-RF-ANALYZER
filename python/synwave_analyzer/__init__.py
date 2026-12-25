@@ -5,4 +5,4 @@
 # =============================================================================
 """Receive-only measurements of SYNWAVE-RF-ANALYZER: synthetic samples, IQ recordings and RTL-SDR."""
 
-__version__ = "0.0.5"
+__version__ = "0.0.6"
