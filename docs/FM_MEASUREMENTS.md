@@ -30,6 +30,22 @@ SYNWAVE-BROADCAST says what it generates under the names of `telemetry.mpx`, in 
 `telemetry.mpx.power_dbr` is the figure of the window, while `mpx_power_dbr` is that of one block. A received figure also carries what the transmitter
 and the receiver add; no tolerance between the two is declared.
 
+## Occupancy and the ITU mask (`itu`)
+
+Off as it comes: `fm_itu` in the settings or `POST /api/v1/analyzer/options`. With a station, `fm.itu` adds up the blocks since the tuning last changed:
+
+- `occupancy`: `obw_99_hz` (99 % of the power, ITU-R SM.443) with `lower_offset_hz` and `upper_offset_hz`, and `width_26db_hz`, within 250 kHz of the carrier and above the noise.
+- `mask`: ITU-R SM.1268 Annex 1. Resolution bandwidth 10 kHz, max hold, the strongest point as 0 dB, straight lines through (74 kHz, 0 dB), (107.5 kHz, -15 dB), (124 kHz, -30 dB) and (152.5 kHz, -40 dB) on both sides. `passed` is `false` when a point above the limit stands clear of the noise, `null` when the noise is too near the limit to tell (`reason`: `noise`) or the receiver does not see 152.5 kHz on both sides (`out_of_view`). The method asks for 5 minutes: `complete` says whether `covered_s` reached them. `curve` holds the offsets, levels and limits to draw it.
+
+The Recommendation calls this a "go - no go" indication that does not replace a measurement of the deviation.
+
+## History of deviation and MPX power
+
+Off as it comes: `fm_history`. `GET /api/v1/analyzer/fm/history` gives `statistics` and `series`; `POST` to the same path with `{"action": "reset"}` empties both.
+
+- `series`: one line for each `fm_history_interval_s` (60 s): time, frequency, whether simulated, peak deviation, share of samples above 77 kHz, MPX power, pilot and RDS deviation. The last one says `open` while it is still being filled. At most 1440 are kept in memory; with `fm_history_dir` each closed line also goes to `fm-YYYYMMDD.jsonl` (`fm_history_days` 0 keeps all).
+- `statistics` (ITU-R SM.1268 Annex 2), since the tuning last changed: shares of samples above 75 and 77 kHz, peak, distribution in steps of 1 kHz, highest MPX power over 60 s. `deviation_passed` is `false` as soon as more than 1e-6 of the samples pass 77 kHz, `mpx_passed` when the power passes 0.2 dBr; `true` only after 15 minutes of measured blocks, `null` before. No uncertainty is declared, and a noisy reception raises the peaks.
+
 ## Switching it off
 
 `fm_figures` (in the settings or `POST /api/v1/analyzer/options`, on as it comes) switches off the FM figures, the composite and RDS: `fm` is then
