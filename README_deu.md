@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technik | C++20, Python 3.11+ |
 | Ziel | Linux auf dem Rechenmodul |
 | Lizenz | GPL-3.0-or-later |
-| Tests | 182 (`ctest`, `unittest`) |
+| Tests | 196 (`ctest`, `unittest`) |
 
 ## 📡 Worum es geht
 
@@ -65,7 +65,7 @@ Ergebnisse gehen mit ihrer Güte an den Server. Messen erteilt nie eine Sendefre
 
 Ein Messmodell für synthetische Abtastwerte, in Python und C++ mit denselben Schritten: Spektrum mit Hann-Fenster, Pegel, Frequenz, Oberwellen mit Gesamtverzerrung und Rauschdichte, jeder Wert mit seiner angegebenen Unsicherheit. Ein Seed-basierter synthetischer Generator und eine portable Rauschquelle sorgen dafür, dass ein Seed in beiden Sprachen denselben Block liefert; ein Paritätstest prüft die Übereinstimmung. Die Parameter stehen in einer Konfigurationsdatei. Mit Tests. In Python demoduliert es außerdem FM und misst das Multiplexsignal an synthetischen Abtastwerten. Außerdem schreibt es DAB-Multiplexe in IQ-Dateien (nichts wird gesendet) und vermisst sie: Synchronisation, Bandbelegung, Spektrummaske, MER und FIC. Ein Demodulator in C++ macht aus einer DAB-Aufnahme wieder ETI(NI), nur mit synthetischen Dateien erprobt. Die Messungen verwenden NumPy. Der Analysator listet außerdem die aus dem Rauschen herausragenden Signale mit geschätztem Signal-Rausch-Abstand, führt Maximal- und Mittelwertkurven, liefert DAB-Impulsantwort und -Konstellation, überstreicht ein breiteres Band, als der Empfänger auf einmal sieht, und schreibt CSV-Protokolle; nur mit synthetischen Signalen erprobt, mit relativen, unkalibrierten Pegeln.
 
-Er misst außerdem die Verzerrung eines Prüftons, die FM-Sendemaske nach FCC 47 CFR 73.317 und die Leistung der Nachbarkanäle und bietet Marker, Bandnamen, einen Durchlauf über HTTP und eine Langzeit-Historie des Spektrums. Der Empfang mit HackRF, Airspy oder SoapySDR ist optional und wurde nie mit einem echten Gerät erprobt.
+Er misst außerdem die Verzerrung eines Prüftons, die FM-Sendemaske nach FCC 47 CFR 73.317 und die Leistung der Nachbarkanäle und bietet Marker, Bandnamen, einen Durchlauf über HTTP und eine Langzeit-Historie des Spektrums. Der Empfang mit HackRF, Airspy oder SoapySDR ist optional und wurde nie mit einem echten Gerät erprobt. Außerdem identifiziert er die Sender einer DAB-Aufnahme (TII) und nimmt simulierte Fehler in seinem synthetischen Signal an.
 
 ## 📊 Projektstatus
 
