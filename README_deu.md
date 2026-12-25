@@ -67,6 +67,8 @@ Ein Messmodell für synthetische Abtastwerte, in Python und C++ mit denselben Sc
 
 Er misst außerdem die Verzerrung eines Prüftons, die FM-Sendemaske nach FCC 47 CFR 73.317 und die Leistung der Nachbarkanäle und bietet Marker, Bandnamen, einen Durchlauf über HTTP und eine Langzeit-Historie des Spektrums. Der Empfang mit HackRF, Airspy oder SoapySDR ist optional und wurde nie mit einem echten Gerät erprobt. Außerdem identifiziert er die Sender einer DAB-Aufnahme (TII) und nimmt simulierte Fehler in seinem synthetischen Signal an.
 
+Mit einer Kalibrierung gegen eine von Ihnen gestellte Referenz können die Pegel absolut werden: Ein Assistent (`calibrate` oder die HTTP-API) misst den Abstand zu dBm und den Frequenzfehler des Empfängers und speichert beides in Profilen je Antenne und Dämpfungsglied. Sie ist ab Werk ausgeschaltet; ohne gültiges Profil bleiben die Pegel relativ. Nur mit synthetischen Aufnahmen erprobt. Siehe `docs/CALIBRATION.md`.
+
 ## 📊 Projektstatus
 
 | Punkt | Stand |

@@ -3,7 +3,8 @@
 # Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 # GPL-3.0-or-later - see LICENSE
 # =============================================================================
-"""One CSV line for each measured block, for watching over long periods. Levels are relative and uncalibrated."""
+"""One CSV line for each measured block, for watching over long periods. Levels are in dBFS; `power_dbm` is filled only while a
+calibration profile holds."""
 from __future__ import annotations
 
 import csv
@@ -12,7 +13,8 @@ from pathlib import Path
 
 COLUMNS = ("time_utc", "simulated", "origin", "frequency_hz", "power_dbfs", "snr_estimate_db", "occupied_bandwidth_hz",
            "clipped_fraction", "signals", "peak_deviation_hz", "pilot_deviation_hz", "mpx_power_dbr", "rds_pi", "rds_ps",
-           "mer_db", "dab_snr_db", "mask_margin_db", "error", "thd_percent", "fm_mask_passed", "fm_mask_margin_db")
+           "mer_db", "dab_snr_db", "mask_margin_db", "error", "thd_percent", "fm_mask_passed", "fm_mask_margin_db",
+           "power_dbm", "calibration_profile")
 
 
 def _cell(value: object) -> object:
@@ -47,6 +49,8 @@ def row(when: float, result: dict | None, error: str | None) -> dict:
         "thd_percent": (fm.get("audio") or {}).get("thd_percent"),
         "fm_mask_passed": (fm.get("mask") or {}).get("passed"),
         "fm_mask_margin_db": (fm.get("mask") or {}).get("worst_margin_db"),
+        "power_dbm": channel.get("power_dbm"),
+        "calibration_profile": result.get("calibration_profile"),
     }
     return {key: _cell(values[key]) for key in COLUMNS}
 

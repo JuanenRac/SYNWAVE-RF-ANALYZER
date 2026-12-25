@@ -11,6 +11,8 @@
     python -m synwave_analyzer serve --rtl | --hackrf | --airspy | --soapy | --file out.cu8 | --synthetic
                                 [--log blocks.csv] [--history folder]
     python -m synwave_analyzer history folder
+    python -m synwave_analyzer calibrate --rtl | --synthetic [--lang es]   # assistant: level and frequency references
+    python -m synwave_analyzer calibration list | enable | disable | select NAME | delete NAME
     python -m synwave_analyzer sweep band.csv --start 87.5e6 --stop 108e6 --rtl | --synthetic
     python -m synwave_analyzer dab-synth dab.cu8 [--eti multiplex.eti]   # a DAB file, nothing is transmitted
     python -m synwave_analyzer dab-live out.eti --synthetic | --rtl [--mode 1] [--seconds 5]   # live IQ to ETI
@@ -24,7 +26,7 @@ import threading
 from dataclasses import replace
 from pathlib import Path
 
-from . import iq, receiver, sources, survey
+from . import calibration, iq, receiver, sources, survey, wizard
 from . import sweep as sweeping
 from .config import ConfigError
 from .dab import eti, modulator, pattern, tables
@@ -135,9 +137,10 @@ def dab_live(args: argparse.Namespace, config: receiver.ReceiverConfig, frequenc
 
 
 def parser() -> argparse.ArgumentParser:
-    top = argparse.ArgumentParser(prog="synwave_analyzer", description="Receive-only analyzer. Levels are relative, not calibrated.")
+    top = argparse.ArgumentParser(prog="synwave_analyzer", description="Receive-only analyzer. Levels are relative until calibrated.")
     top.add_argument("--config", default=str(receiver.DEFAULT_PATH), help="receiver settings file")
     top.add_argument("--frequency", type=float, help="frequency to look at, in hertz")
+    top.add_argument("--calibration", help="file of the calibration profiles (calibration_file of the settings)")
     commands = top.add_subparsers(dest="command", required=True)
     for name, text in (("synth", "write a SYNTHETIC recording"), ("capture", "record one block with an RTL-SDR")):
         sub = commands.add_parser(name, help=text)
@@ -174,6 +177,16 @@ def parser() -> argparse.ArgumentParser:
     how.add_argument("--synthetic", action="store_true", help="SYNTHETIC signal at --frequency, marked as simulated")
     for name in ("hackrf", "airspy", "soapy"):
         how.add_argument(f"--{name}", action="store_true", help=f"receive with {name} (optional, reception only)")
+    assistant = commands.add_parser("calibrate", help="assistant: make a calibration profile against your references")
+    feed_of = assistant.add_mutually_exclusive_group(required=True)
+    feed_of.add_argument("--rtl", action="store_true", help="receive with an RTL-SDR")
+    feed_of.add_argument("--synthetic", action="store_true", help="SIMULATED signal: the profile is marked as simulated")
+    for name in ("hackrf", "airspy", "soapy"):
+        feed_of.add_argument(f"--{name}", action="store_true", help=f"receive with {name} (optional, reception only)")
+    assistant.add_argument("--lang", choices=wizard.LANGUAGES, default="en", help="language of the questions")
+    profiles = commands.add_parser("calibration", help="list, switch, select and delete calibration profiles")
+    profiles.add_argument("action", choices=("list", "enable", "disable", "select", "delete"))
+    profiles.add_argument("name", nargs="?", help="profile, for delete and select (select without a name selects none)")
     past = commands.add_parser("history", help="list the signals of a spectrum history")
     past.add_argument("directory")
     serve = commands.add_parser("serve", help="answer the results over HTTP")
@@ -208,7 +221,29 @@ def main(argv: list[str] | None = None) -> int:
         seconds = None if args.command == "dab-live" else getattr(args, "seconds", None)
         config = receiver.load(args.config, frequency_hz=frequency, block_seconds=seconds, device=device,
                                sample_rate_hz=rate)
-        if args.command == "synth":
+        store = args.calibration or config.calibration_file or calibration.default_path()
+        if args.command == "calibration":
+            calibrator = calibration.Calibration(store, config.calibration)
+            if args.action in ("enable", "disable"):
+                calibrator.set_enabled(args.action == "enable")
+            elif args.action == "select":
+                calibrator.select(args.name)
+            elif args.action == "delete":
+                calibrator.delete(args.name)
+            document = calibrator.document()
+            document.pop("draft")
+            print(json.dumps(document, indent=2))
+        elif args.command == "calibrate":
+            if device is not None:
+                def take(settings: receiver.ReceiverConfig) -> iq.IqBlock:
+                    return sources.capture(settings)
+            else:
+                scene = Scene(config.frequency_hz)
+
+                def take(settings: receiver.ReceiverConfig) -> iq.IqBlock:
+                    return scene.block(settings)
+            return wizard.run(calibration.Calibration(store, config.calibration), config, take, args.lang)
+        elif args.command == "synth":
             block = synthetic_block(config)
             iq.write_file(args.out, iq.encode(block.samples, iq.format_of(Path(args.out))), block.sample_rate_hz,
                           block.center_hz, "synthetic")
@@ -270,7 +305,9 @@ def main(argv: list[str] | None = None) -> int:
                 def maker(mode: int) -> LiveDemodulator:
                     return LiveDemodulator(SimulatedInput(mode), config.iq2eti_command, mode)
 
-            analyzer = Analyzer(config, read, tuner=tuner, sweeper=sweeper, scene=scene, live=maker)
+            analyzer = Analyzer(config, read, tuner=tuner, sweeper=sweeper, scene=scene, live=maker,
+                                calibrator=calibration.Calibration(store, config.calibration),
+                                recording=bool(device is None and (args.file or config.replay_file)))
             if args.history:
                 if args.history_seconds <= 0 or args.history_days < 0:
                     raise ConfigError("--history-seconds has to be positive and --history-days not negative")

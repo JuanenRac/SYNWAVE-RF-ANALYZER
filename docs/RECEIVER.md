@@ -1,6 +1,6 @@
 # Receiver, IQ recordings and HTTP API
 
-Reception only: nothing here can transmit, whatever the receiver. Every level is **relative to the full scale of the receiver (dBFS) and uncalibrated**; it is not power in dBm. Nothing has been tried with a real receiver yet: the tests use synthetic IQ and a stand-in for the capture program.
+Reception only: nothing here can transmit, whatever the receiver. Every level is **relative to the full scale of the receiver (dBFS)**; it is not power in dBm unless a [calibration](CALIBRATION.md) against your own reference holds, and then dBm is given beside it. Nothing has been tried with a real receiver yet: the tests use synthetic IQ and a stand-in for the capture program.
 
 ## Commands
 
@@ -94,6 +94,7 @@ For SYNWAVE-SERVER and other clients. Everything is read with `GET`; what can be
 | `/api/v1/analyzer/waterfall` | the spectra of the latest blocks, oldest first |
 | `/api/v1/analyzer/dab` | the DAB measurements of [DAB.md](DAB.md), when the frequency is in band III |
 | `/api/v1/analyzer/sweep` | the latest sweep asked for |
+| `/api/v1/analyzer/calibration` | the calibration switch, its profiles and the measurements not yet saved |
 | `/api/v1/analyzer/fm` | the figures of [FM_MEASUREMENTS.md](FM_MEASUREMENTS.md), the spectrum of the composite and RDS |
 
 ## Tuning
@@ -104,7 +105,7 @@ For SYNWAVE-SERVER and other clients. Everything is read with `GET`; what can be
 
 ## Answers
 
-Every answer but the health one carries `state` (`waiting`, `ok` or `error`), `error`, `sequence`, `age_s`, `stale`, `origin`, `simulated`, `level_unit` and `calibrated: false`. What was not measured is `null`, never zero. When a capture fails the last results stay, marked stale.
+Every answer but the health one carries `state` (`waiting`, `ok` or `error`), `error`, `sequence`, `age_s`, `stale`, `origin`, `simulated`, `level_unit`, `calibrated` and `calibration` ([CALIBRATION.md](CALIBRATION.md)). What was not measured is `null`, never zero. When a capture fails the last results stay, marked stale.
 
 The API listens on `127.0.0.1`. To listen elsewhere, `token_sha256` has to hold the SHA-256 of a long random token, sent as `Authorization: Bearer <token>`; the server speaks plain HTTP, so anything beyond the computer belongs behind a TLS proxy.
 

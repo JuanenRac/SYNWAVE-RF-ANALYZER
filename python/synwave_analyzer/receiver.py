@@ -76,6 +76,10 @@ class ReceiverConfig:
     replay_file: str = ""
     #: Live demodulation to ETI in the service, on a SIMULATED input; off unless switched on (also at run time).
     iq2eti: bool = False
+    #: Whether the calibration applies while its file says nothing; off as it comes.
+    calibration: bool = False
+    #: File of the calibration profiles; empty for ~/.synwave/analyzer_calibration.json.
+    calibration_file: str = ""
     #: Transmission mode of the live demodulation, 1 to 4.
     iq2eti_mode: int = 1
     #: The demodulator program built from this repository (`synwave-iq2eti`), and first arguments.

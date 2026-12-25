@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Calibration against a reference you give: level (dBFS to dBm) and frequency error (ppm), off as it comes (`calibration` in the settings, `calibration enable` or the API). Tried on synthetic captures only, never on a real device.
+- Calibration profiles for each antenna and attenuator, saved in a file (`calibration_file`), selected and deleted with `calibration` or `POST /api/v1/analyzer/calibration`.
+- Assistant: `calibrate` asks for the references in eight languages; the same steps over `POST /api/v1/analyzer/calibration` (`measure_level`, `measure_frequency`, `save`).
+- A profile applies only to the receiver, gain, ppm and frequency range it was made with; otherwise the answer says why and levels stay relative.
+- Answers carry `power_dbm`, `level_dbm` and `frequency_corrected_hz` beside the figures in dBFS (null without a calibration) and a `calibration` object; `calibrated` is true only while the level profile holds.
+- The CSV log has the columns `power_dbm` and `calibration_profile`; a log already started keeps its own.
+
 ## [0.0.5] - All four DAB modes, live demodulation, transmitter identification and masks
 
 - `synwave-iq2eti`: transmission modes II, III and IV (`--mode`), besides mode I, with the FIC of four FIBs of mode III; tried on synthetic recordings only.

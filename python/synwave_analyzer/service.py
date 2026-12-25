@@ -8,6 +8,8 @@
 A client can switch parts of the report (and, on the synthetic signal only, put simulated faults in it) with
 `POST .../options`, change where the receiver listens (frequency, width, gain) with `POST .../tuning`, set the markers with
 `POST .../markers` and ask for a sweep of a wide band with `POST .../sweep`; all of it is reception, nothing here can transmit.
+`.../calibration` is the assistant of the calibration and its switch: with a profile that holds, the answers carry dBm beside
+dBFS (see calibration.py and docs/CALIBRATION.md).
 `POST .../iq2eti` switches a live demodulation to ETI on and off (on the simulated input only; off at the start unless the
 settings say otherwise) and `GET .../iq2eti` says how it goes.
 
@@ -31,7 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import __version__, bands, logbook
+from . import __version__, bands, calibration, logbook
 from . import sweep as sweeping
 from .config import ConfigError
 from .dab.live import LiveDemodulator
@@ -125,8 +127,15 @@ class Analyzer:
 
     def __init__(self, config: ReceiverConfig, source: Source, clock: Callable[[], float] = time.time,
                  tuner: Tuner | None = None, sweeper: SweepCapture | None = None, scene: Scene | None = None,
-                 live: LiveMaker | None = None) -> None:
+                 live: LiveMaker | None = None, calibrator: calibration.Calibration | None = None,
+                 recording: bool = False) -> None:
         self.config = config
+        #: Off and in memory unless a file is given.
+        self.calibrator = calibrator or calibration.Calibration(None, config.calibration)
+        #: A file is being played, whose gain is not known: nothing of it is calibrated.
+        self.recording = recording
+        #: The block measured last and the settings it was taken with, for the assistant.
+        self.taken: tuple[IqBlock, ReceiverConfig] | None = None
         self.live_maker = live
         self.live: LiveDemodulator | None = None
         self.live_mode = config.iq2eti_mode
@@ -221,7 +230,8 @@ class Analyzer:
         self._run_sweep()
         started = self.clock()
         try:
-            result = self.process(self.source())
+            block = self.source()
+            result = self.process(block)
         except (MeasureError, ConfigError) as error:
             with self.lock:
                 if self.pending is None:
@@ -248,6 +258,7 @@ class Analyzer:
             self.duration = self.taken_at - started
             result["signals"] = self.tracker.update(result["signals"], self.taken_at)
             self.latest, self.error = result, None
+            self.taken = (block, self.config)
             self.rows.append({"sequence": self.sequence, "time": self.taken_at, "levels": result["spectrum"]["levels"],
                               "center_hz": result["center_hz"], "simulated": result["simulated"]})
         self._write_log(result, None)
@@ -330,6 +341,10 @@ class Analyzer:
         if self.log is None:
             return
         try:
+            if result is not None:
+                status = self._calibration_status(self.taken)
+                result = {**calibration.apply(result, status, self.calibrator.level_span()),
+                          "calibration_profile": status["profile"] if status["level_applied"] else None}
             logbook.append(self.log, self.clock(), result, error)
         except OSError as failure:
             # The measuring goes on; the answers say that the log is not being written.
@@ -343,7 +358,7 @@ class Analyzer:
         with self.lock:
             self.pending = retuned(self.pending or self.config, changes)
             # What was measured belongs to the old tuning.
-            self.latest, self.error = None, None
+            self.latest, self.error, self.taken = None, None, None
             self.rows.clear()
             answer = self._tuning()
         self.wake.set()
@@ -374,11 +389,55 @@ class Analyzer:
                 self.scene.fault = fault
                 # The signal is made again, and what was measured belongs to the old one.
                 self.pending = self.pending or self.config
-                self.latest, self.error = None, None
+                self.latest, self.error, self.taken = None, None, None
                 self.rows.clear()
             answer = self._options()
         self.wake.set()
         return answer
+
+    def _calibration_status(self, taken: tuple[IqBlock, ReceiverConfig] | None) -> dict:
+        now = None if taken is None else calibration.conditions_of(taken[1], taken[0].origin, self.recording)
+        return self.calibrator.status(now)
+
+    def set_calibration(self, body: object) -> dict:
+        """One step of the assistant, the switch or the profiles. It never touches the receiver: reception only."""
+        keys = {"enable": {"enabled"}, "select": {"profile"}, "delete": {"name"}, "discard": set(),
+                "measure_level": {"reference_hz", "reference_dbm"}, "measure_frequency": {"reference_hz", "method"},
+                "save": {"name", "antenna", "attenuator_db", "span_hz"}}
+        action = body.get("action") if isinstance(body, dict) else None
+        if not isinstance(action, str) or action not in keys:
+            raise ConfigError(f"action is one of {', '.join(keys)}")
+        given = {k: v for k, v in body.items() if k != "action"}
+        if set(given) - keys[action]:
+            raise ConfigError(f"{action} takes only {', '.join(sorted(keys[action])) or 'no other key'}")
+        calibrator = self.calibrator
+        if action == "enable":
+            calibrator.set_enabled(given.get("enabled"))
+        elif action == "select":
+            calibrator.select(given.get("profile"))
+        elif action == "delete":
+            calibrator.delete(given.get("name"))
+        elif action == "discard":
+            calibrator.discard()
+        elif action == "save":
+            calibrator.save_profile(given.get("name"), given.get("antenna", ""), given.get("attenuator_db", 0.0),
+                                    given.get("span_hz", calibration.DEFAULT_SPAN_HZ))
+        else:
+            with self.lock:
+                taken, fresh = self.taken, not self._header()["stale"] and self.error is None
+            if taken is None or not fresh:
+                raise MeasureError("there is no fresh block to measure yet")
+            block, config = taken
+            if action == "measure_level":
+                calibrator.keep("level", calibration.measure_level(block, config, given.get("reference_hz"),
+                                                                  given.get("reference_dbm"), self.recording))
+            else:
+                calibrator.keep("frequency", calibration.measure_frequency(block, config, given.get("reference_hz"),
+                                                                           given.get("method", "carrier"), self.recording))
+        return self.calibration_document()
+
+    def calibration_document(self) -> dict:
+        return {**self.calibrator.document(), "status": self._calibration_status(self.taken)}
 
     def set_live(self, body: object) -> dict:
         """Switch the live demodulation on or off; the mode can be given with it. Simulated input only."""
@@ -450,6 +509,9 @@ class Analyzer:
         age = None if self.latest is None else max(0.0, self.clock() - self.taken_at)
         state = "error" if self.error else "waiting" if self.latest is None else "ok"
         latest = self.latest or {}
+        status = self._calibration_status(self.taken if self.latest else None)
+        if latest.get("overload") and status["level_applied"]:
+            status = {**status, "level_applied": False, "level_reason": "overload", "level_offset_db": None}
         return {
             "state": state,
             "error": self.error,
@@ -459,32 +521,41 @@ class Analyzer:
             "origin": latest.get("origin"),
             "simulated": latest.get("simulated"),
             "level_unit": LEVEL_UNIT,
-            "calibrated": False,
+            # True only when the profile selected holds for what was measured; levels in dBFS stay in every answer.
+            "calibrated": status["level_applied"],
+            "calibration": status,
         }
 
-    def _markers(self, latest: dict | None) -> list[dict]:
+    def _markers(self, latest: dict | None, status: dict) -> list[dict]:
         if latest is None or latest["center_hz"] is None:
-            return [{"frequency_hz": round(m), "level_dbfs": None, "delta_db": None} for m in self.markers]
+            return [{"frequency_hz": round(m), "level_dbfs": None, "delta_db": None, "level_dbm": None} for m in self.markers]
         spectrum = latest["spectrum"]
         power = [10.0 ** (v / 10.0) for v in spectrum["levels"]]
-        return marker_levels(self.markers, latest["center_hz"] + spectrum["first_offset_hz"], spectrum["bin_hz"], power)
+        found = marker_levels(self.markers, latest["center_hz"] + spectrum["first_offset_hz"], spectrum["bin_hz"], power)
+        offset, span = status["level_offset_db"], self.calibrator.level_span()
+        for marker in found:
+            near = offset is not None and span is not None and abs(marker["frequency_hz"] - span[0]) <= span[1]
+            known = near and marker["level_dbfs"] is not None and not latest["overload"]
+            marker["level_dbm"] = round(marker["level_dbfs"] + offset, 2) if known else None
+        return found
 
     def answer(self, path: str) -> dict | None:
         """The document of a path, or None when there is no such path."""
         with self.lock:
             head = self._header()
-            latest = self.latest
+            latest = None if self.latest is None else calibration.apply(self.latest, head["calibration"],
+                                                                        self.calibrator.level_span())
             if path == "/api/health":
                 return {"status": "ok", "name": "synwave-rf-analyzer", "version": __version__}
             if path == API:
-                extra = ("center_hz", "frequency_hz", "sample_rate_hz", "clipped_fraction", "overload", "channel", "signals")
+                extra = ("center_hz", "frequency_hz", "frequency_corrected_hz", "sample_rate_hz", "clipped_fraction", "overload", "channel", "signals")
                 return {**head, "receive_only": True, "tuning": self._tuning(), "options": self._options(),
-                        "markers": self._markers(latest),
+                        "markers": self._markers(latest, head["calibration"]),
                         **{k: None if latest is None else latest[k] for k in extra}}
             if path == API + "/spectrum":
                 data = None
                 if latest is not None:
-                    data = {"center_hz": latest["center_hz"], **latest["spectrum"], "bands": [], "markers": self._markers(latest)}
+                    data = {"center_hz": latest["center_hz"], **latest["spectrum"], "bands": [], "markers": self._markers(latest, head["calibration"])}
                     if latest["center_hz"] is not None:
                         low = latest["center_hz"] + data["first_offset_hz"]
                         data["bands"] = bands.within(low, low + len(data["levels"]) * data["bin_hz"])
@@ -495,6 +566,8 @@ class Analyzer:
                 return {**head, "fm": None if latest is None else latest["fm"]}
             if path == API + "/dab":
                 return {**head, "dab": None if latest is None else latest["dab"]}
+            if path == API + "/calibration":
+                return {**head, "receive_only": True, "calibration_profiles": self.calibration_document()}
             if path == API + "/iq2eti":
                 return {**head, "iq2eti": self.live_document()}
             if path == API + "/waterfall":
@@ -556,7 +629,7 @@ def make_server(analyzer: Analyzer) -> ThreadingHTTPServer:
                 self.reply(403, {"error": "forbidden"})
                 return
             action = {API + "/tuning": "tuning", API + "/markers": "markers", API + "/sweep": "sweep",
-                      API + "/options": "options", API + "/iq2eti": "iq2eti"}.get(self.path)
+                      API + "/options": "options", API + "/iq2eti": "iq2eti", API + "/calibration": "calibration"}.get(self.path)
             if action is None:
                 self.reply(404, {"error": "not_found"})
                 return
@@ -574,12 +647,18 @@ def make_server(analyzer: Analyzer) -> ThreadingHTTPServer:
                     done = {"tuning": analyzer.retune(asked)}
                 elif action == "options":
                     done = {"options": analyzer.set_options(asked)}
+                elif action == "calibration":
+                    done = {"calibration_profiles": analyzer.set_calibration(asked)}
                 elif action == "iq2eti":
                     done = {"iq2eti": analyzer.set_live(asked)}
                 elif action == "markers":
                     done = {"markers_hz": analyzer.set_markers(asked)}
                 else:
                     done = {"sweep": analyzer.request_sweep(asked)}
+            except MeasureError as error:
+                self.reply(409, {"error": "not_measured", "message": str(error)})
+            except OSError as error:
+                self.reply(500, {"error": "not_saved", "message": f"the calibration cannot be written: {error.strerror}"})
             except NotTunable as error:
                 self.reply(409, {"error": "not_tunable", "message": str(error)})
             except (ConfigError, ValueError, RecursionError) as error:

@@ -67,6 +67,8 @@ Un modèle de mesure sur des échantillons synthétiques, en Python et en C++ av
 
 Il mesure aussi la distorsion d'une tonalité d'essai, le gabarit d'émission FM de la FCC 47 CFR 73.317 et la puissance des canaux adjacents, et propose des marqueurs, des noms de bande, un balayage par HTTP et un historique du spectre sur de longues durées. La réception avec HackRF, Airspy ou SoapySDR est facultative et n'a jamais été essayée avec un appareil réel. Il identifie aussi les émetteurs d'un enregistrement DAB (TII) et accepte des défauts simulés sur son signal synthétique.
 
+Les niveaux peuvent devenir absolus grâce à un étalonnage d'après une référence que vous fournissez : un assistant (`calibrate`, ou l'API HTTP) mesure l'écart vers les dBm et l'erreur de fréquence du récepteur et les conserve dans des profils par antenne et atténuateur. Il est désactivé d'origine ; sans profil valable, les niveaux restent relatifs. Essayé seulement sur des captures synthétiques. Voir `docs/CALIBRATION.md`.
+
 ## 📊 État du projet
 
 | Élément | État |
