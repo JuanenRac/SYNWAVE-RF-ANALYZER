@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.6] - Calibration of level and frequency against a reference
+
 ### Documentation
 
 - README (eight languages): the calibration through SYNWAVE-SERVER and its 5 MHz span; levels are relative only without a calibration profile.
