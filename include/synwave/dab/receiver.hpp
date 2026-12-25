@@ -3,7 +3,7 @@
 // Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
-// From complex samples at 2.048 MS/s to ETI(NI), transmission mode I: acquisition and tracking, FIC, time de-interleaving
+// From complex samples at 2.048 MS/s to ETI(NI), transmission modes I to IV: acquisition and tracking, FIC, time de-interleaving
 // (EN 300 401 clause 12) and the sub-channels the FIC describes (clause 6.2). Samples are pushed as they come.
 #pragma once
 
@@ -132,12 +132,21 @@ class Receiver {
 public:
     using Sink = std::function<void(const std::vector<std::uint8_t>&)>;
 
-    //: Largest whole-carrier (1 kHz) frequency error looked for when acquiring.
-    int search_carriers = 200;
+    //: Largest frequency error looked for when acquiring, in hertz.
+    double search_hz = 200000.0;
     //: Sub-channels given by hand, for a signal whose FIC does not describe them; when empty the FIC is followed.
     std::vector<SubChannel> fixed_layout;
 
-    explicit Receiver(Sink sink) : sink_(std::move(sink)), buffer_(kSymbol) {}
+    explicit Receiver(Sink sink, int mode = 1)
+        : mode_(mode_of(mode)),
+          sink_(std::move(sink)),
+          fft_(static_cast<std::size_t>(mode_.useful)),
+          reference_(mode_),
+          demodulator_(mode_),
+          buffer_(static_cast<std::size_t>(mode_.symbol())),
+          fic_kept_(fic_profile(mode_).kept()) {
+        for (auto& fic : fics_) fic.resize(static_cast<std::size_t>(mode_.fic_bytes));
+    }
 
     void set_memory(double memory) { demodulator_.memory = memory; }
 
@@ -148,15 +157,15 @@ public:
 
     // At the end of the input: what is left is worked through.
     void finish() {
-        buffer_.insert(buffer_.end(), kSymbol, Sample{});
+        buffer_.insert(buffer_.end(), static_cast<std::size_t>(mode_.symbol()), Sample{});
         process(true);
     }
 
     Report report() const {
         Report out = report_;
         out.locked = locked_;
-        out.frequency_offset_hz = offset_ * kSampleRate / kUseful;
-        out.clock_offset_ppm = drift_ / kFrame * 1e6;
+        out.frequency_offset_hz = offset_ * kSampleRate / mode_.useful;
+        out.clock_offset_ppm = drift_ / mode_.frame() * 1e6;
         out.mer_db = report_.frames > 0 ? mer_sum_ / static_cast<double>(report_.frames) : 0.0;
         return out;
     }
@@ -168,16 +177,19 @@ private:
         absolute_ += static_cast<long long>(count);
     }
 
+    std::size_t frame_size() const { return static_cast<std::size_t>(mode_.frame()); }
+    std::size_t symbol_size() const { return static_cast<std::size_t>(mode_.symbol()); }
+
     void process(bool ending) {
         // Acquisition looks at more than one frame; tracking needs the frame and a margin around it.
         for (;;) {
             if (!locked_) {
-                const std::size_t wanted = 2 * kFrame + 2 * kSymbol;
-                if (buffer_.size() < wanted && !(ending && buffer_.size() >= kFrame + kSymbol)) return;
-                if (!acquire()) drop(kFrame);
+                const std::size_t wanted = 2 * frame_size() + 2 * symbol_size();
+                if (buffer_.size() < wanted && !(ending && buffer_.size() >= frame_size() + symbol_size())) return;
+                if (!acquire()) drop(frame_size());
                 continue;
             }
-            if (buffer_.size() < start_ + kFrame + kSymbol) return;
+            if (buffer_.size() < start_ + frame_size() + symbol_size()) return;
             track();
         }
     }
@@ -185,40 +197,43 @@ private:
     bool acquire() {
         // The end of a null symbol: the place where a stretch of its length is weakest against the stretch after it. A
         // lead of noise or silence before the first frame is weak too, but not against what follows it.
-        const std::size_t last = std::min<std::size_t>(buffer_.size() - kFrame, kFrame + kSymbol);
-        std::vector<double> sum(last + 2 * kNull + 1, 0.0);
+        const std::size_t length = frame_size(), lead = symbol_size(), silent = static_cast<std::size_t>(mode_.null);
+        const std::size_t last = std::min<std::size_t>(buffer_.size() - length, length + lead);
+        std::vector<double> sum(last + 2 * silent + 1, 0.0);
         for (std::size_t i = 0; i + 1 < sum.size(); ++i) sum[i + 1] = sum[i] + std::norm(buffer_[i]);
         const double floor = 0.01 * sum.back() / static_cast<double>(sum.size());
         if (!(floor > 0.0)) return false;
         const auto rise = [&](std::size_t first) {
-            const double inside = sum[first + kNull] - sum[first], after = sum[first + 2 * kNull] - sum[first + kNull];
-            return after / (inside + floor * kNull);
+            const double inside = sum[first + silent] - sum[first], after = sum[first + 2 * silent] - sum[first + silent];
+            return after / (inside + floor * static_cast<double>(silent));
         };
         double best = 0.0;
         std::size_t where = 0;
-        for (std::size_t first = kSymbol; first <= last; ++first)
+        for (std::size_t first = lead; first <= last; ++first)
             if (rise(first) > best) best = rise(first), where = first;
         // The search can hold two null symbols, a frame apart: the earlier one is taken when it is about as good.
-        if (where >= static_cast<std::size_t>(kFrame)) {
-            const std::size_t middle = where - kFrame;
+        if (where >= length) {
+            const std::size_t middle = where - length;
             std::size_t earlier = 0;
             double found = 0.0;
-            for (std::size_t first = std::max<std::size_t>(kSymbol, middle > 64 ? middle - 64 : 0); first <= middle + 64; ++first)
+            for (std::size_t first = std::max<std::size_t>(lead, middle > 64 ? middle - 64 : 0); first <= middle + 64; ++first)
                 if (rise(first) > found) found = rise(first), earlier = first;
             if (found > 0.7 * best) where = earlier;
         }
         if (best < 1.25) return false;
 
-        std::vector<Sample> work(kUseful);
-        const double fine = fine_offset(&buffer_[where]);
+        std::vector<Sample> work(static_cast<std::size_t>(mode_.useful));
+        const double fine = fine_offset(&buffer_[where], mode_);
         const auto window = [&](long long start) {
-            const std::size_t at = static_cast<std::size_t>(start) + kNull + kGuard - kEarly;
-            derotate(&buffer_[at], kUseful, fine, absolute_ + static_cast<long long>(at), work.data());
+            const std::size_t at = static_cast<std::size_t>(start) + first_window();
+            derotate(&buffer_[at], work.size(), fine, mode_.useful, absolute_ + static_cast<long long>(at), work.data());
             fft_.forward(work.data());
         };
         long long start = static_cast<long long>(where);
         window(start);
-        const int whole = reference_.whole_offset(work.data(), search_carriers);
+        // The search stays where the carriers of the reference do not wrap around the transform.
+        const int largest = static_cast<int>(std::lround(search_hz * mode_.useful / kSampleRate));
+        const int whole = reference_.whole_offset(work.data(), std::clamp(largest, 0, (mode_.useful - mode_.carriers) / 2 - 1));
         // The place found is measured again until it stays: a window that only half covered the phase reference gives an
         // answer that the next one does not confirm.
         bool settled = false;
@@ -227,7 +242,7 @@ private:
             if (timing.peak_db < kPresent) return false;
             settled = std::abs(timing.offset) <= 4;
             start += timing.offset;
-            if (start < 0 || static_cast<std::size_t>(start) + kFrame > buffer_.size()) return false;
+            if (start < 0 || static_cast<std::size_t>(start) + length > buffer_.size()) return false;
             window(start);
         }
         if (!settled) return false;
@@ -241,17 +256,25 @@ private:
         return true;
     }
 
+    // Where the Fourier window of the phase reference symbol begins, from the start of a frame.
+    std::size_t first_window() const { return static_cast<std::size_t>(mode_.null + mode_.guard - mode_.early()); }
+
     void track() {
         // What is left of the frequency error, then where the frame begins.
-        std::vector<Sample> frame(kFrame + kGuard);
-        derotate(&buffer_[start_], kFrame, offset_, absolute_ + static_cast<long long>(start_), frame.data());
-        const double residual = fine_offset(frame.data());
+        std::vector<Sample> frame(static_cast<std::size_t>(mode_.frame() + mode_.guard));
+        const auto corrected = [&] {
+            derotate(&buffer_[start_], frame_size(), offset_, mode_.useful, absolute_ + static_cast<long long>(start_),
+                     frame.data());
+        };
+        corrected();
+        const double residual = fine_offset(frame.data(), mode_);
         offset_ += residual;
-        derotate(&buffer_[start_], kFrame, offset_, absolute_ + static_cast<long long>(start_), frame.data());
-        std::vector<Sample> work(frame.begin() + kNull + kGuard - kEarly, frame.begin() + kNull + kGuard - kEarly + kUseful);
+        corrected();
+        std::vector<Sample> work(frame.begin() + static_cast<std::ptrdiff_t>(first_window()),
+                                 frame.begin() + static_cast<std::ptrdiff_t>(first_window()) + mode_.useful);
         fft_.forward(work.data());
         const Timing timing = reference_.timing(work.data(), 0, fft_);
-        const bool found = timing.peak_db >= kPresent && std::abs(timing.offset) < kGuard;
+        const bool found = timing.peak_db >= kPresent && std::abs(timing.offset) < mode_.guard;
         int moved = 0;
         if (found) {
             misses_ = 0;
@@ -260,14 +283,14 @@ private:
             drift_ += moved * (report_.frames > 1 ? 0.25 : 1.0);
             if (moved != 0) {
                 start_ = static_cast<std::size_t>(static_cast<long long>(start_) + moved);
-                derotate(&buffer_[start_], kFrame, offset_, absolute_ + static_cast<long long>(start_), frame.data());
+                corrected();
             }
         } else {
             offset_ -= residual;
             ++report_.lost;
             if (++misses_ > 5) {
                 locked_ = false;
-                drop(start_ > static_cast<std::size_t>(kSymbol) ? start_ - kSymbol : 0);
+                drop(start_ > symbol_size() ? start_ - symbol_size() : 0);
                 return;
             }
         }
@@ -277,26 +300,27 @@ private:
         else std::fill(soft.begin(), soft.end(), std::int16_t{0});
         decode(soft);
         // Keep a symbol before the next frame, in case it begins earlier than expected.
-        const long long next = static_cast<long long>(start_) + kFrame + static_cast<long long>(std::lround(drift_));
-        const std::size_t keep = static_cast<std::size_t>(std::max<long long>(next - kSymbol, 0));
+        const long long next = static_cast<long long>(start_) + mode_.frame() + static_cast<long long>(std::lround(drift_));
+        const std::size_t keep = static_cast<std::size_t>(std::max<long long>(next - mode_.symbol(), 0));
         drop(keep);
         start_ = static_cast<std::size_t>(next) - keep;
     }
 
     void decode(const std::vector<std::int16_t>& soft) {
-        for (int c = 0; c < kCifsPerFrame; ++c) {
+        const std::size_t fic_bits = static_cast<std::size_t>(mode_.fic_bits);
+        const Profile fic = fic_profile(mode_);
+        for (int c = 0; c < mode_.cifs; ++c) {
             const long long number = cif_++;
             const std::size_t slot = static_cast<std::size_t>(number % 16);
-            const Profile fic = fic_profile();
-            std::array<std::uint8_t, kFicBytes>& bytes = fics_[slot];
-            viterbi_.decode(&soft[static_cast<std::size_t>(c) * kFicBits], fic, fic_kept_, bytes.data());
-            for (int fib = 0; fib < 3; ++fib) {
+            std::vector<std::uint8_t>& bytes = fics_[slot];
+            viterbi_.decode(&soft[static_cast<std::size_t>(c) * fic_bits], fic, fic_kept_, bytes.data());
+            for (int fib = 0; fib < mode_.fic_bytes / 32; ++fib) {
                 const std::uint8_t* data = &bytes[static_cast<std::size_t>(32 * fib)];
                 ++report_.fibs;
                 if (crc16(data, 30) != static_cast<std::uint16_t>(data[30] << 8 | data[31])) ++report_.fib_errors;
                 else layout_.feed(data, number);
             }
-            const std::int16_t* cif = &soft[kCifsPerFrame * kFicBits + static_cast<std::size_t>(c) * kCifBits];
+            const std::int16_t* cif = &soft[static_cast<std::size_t>(mode_.cifs) * fic_bits + static_cast<std::size_t>(c) * kCifBits];
             history_[slot].assign(cif, cif + kCifBits);
             if (++filled_ >= 16) emit(number - 15);
         }
@@ -329,7 +353,7 @@ private:
         const long long offset = layout_.have_count ? layout_.count_offset : 0;
         std::vector<std::uint8_t> out;
         if (write_eti(static_cast<unsigned>((number + offset) % 5000), fics_[static_cast<std::size_t>(number % 16)].data(),
-                      streams, out)) {
+                      streams, out, mode_)) {
             ++report_.eti_frames;
             sink_(out);
         }
@@ -338,6 +362,7 @@ private:
     //: Least height of the phase reference over its correlation for a frame to be there.
     static constexpr double kPresent = 13.0;
 
+    Mode mode_;
     Sink sink_;
     Fft fft_;
     PhaseReference reference_;
@@ -353,9 +378,9 @@ private:
     double offset_ = 0.0, drift_ = 0.0, mer_sum_ = 0.0;
     long long cif_ = 0;
     int filled_ = 0;  // CIFs since the last acquisition
-    std::array<std::array<std::uint8_t, kFicBytes>, 16> fics_{};
+    std::array<std::vector<std::uint8_t>, 16> fics_{};
     std::array<std::vector<std::int16_t>, 16> history_{};
-    const std::vector<std::uint32_t> fic_kept_ = fic_profile().kept();
+    const std::vector<std::uint32_t> fic_kept_;
 };
 
 }  // namespace synwave::dab

@@ -14,7 +14,8 @@ from dataclasses import dataclass
 
 FRAME_BYTES = 6144
 FSYNC = (0x073AB6, 0xF8C549)
-FIC_BYTES = 96  # mode I
+FIC_BYTES = 96  # for each frame in modes I, II and IV
+FIC_BYTES_III = 128
 
 
 class EtiError(ValueError):
@@ -45,6 +46,12 @@ class EtiFrame:
     phase: int
     fic: bytes
     subchannels: tuple[SubChannel, ...]
+    #: Transmission mode 1 to 4, from the MID field.
+    mode: int = 1
+
+
+def fic_bytes(mode: int) -> int:
+    return FIC_BYTES_III if mode == 3 else FIC_BYTES
 
 
 def read_frame(data: bytes) -> EtiFrame:
@@ -53,8 +60,8 @@ def read_frame(data: bytes) -> EtiFrame:
     if int.from_bytes(data[1:4], "big") not in FSYNC:
         raise EtiError("the frame synchronisation word is wrong")
     ficf, streams = data[5] & 0x80, data[5] & 0x7F
-    if (data[6] >> 3) & 0x03 != 1:
-        raise EtiError("only transmission mode I is modulated")
+    mode = (data[6] >> 3) & 0x03 or 4  # MID: 01, 10, 11 and 00 are modes I to IV
+    fic_size = fic_bytes(mode)
     if not ficf or streams > 64:
         raise EtiError("a frame without FIC, or with too many streams, cannot be modulated")
     end = 8 + 4 * streams
@@ -65,23 +72,23 @@ def read_frame(data: bytes) -> EtiFrame:
     for position in range(8, end, 4):
         word = int.from_bytes(data[position:position + 4], "big")
         layout.append((word >> 26, (word >> 16) & 0x3FF, (word >> 10) & 0x3F, (word & 0x3FF) * 8))
-    size = FIC_BYTES + sum(item[3] for item in layout)
+    size = fic_size + sum(item[3] for item in layout)
     if at + size + 2 > FRAME_BYTES or crc16(data[at:at + size]) != int.from_bytes(data[at + size:at + size + 2], "big"):
         raise EtiError("the CRC of the main stream data is wrong")
-    fic = bytes(data[at:at + FIC_BYTES])
-    at += FIC_BYTES
+    fic = bytes(data[at:at + fic_size])
+    at += fic_size
     channels = []
     for ident, start, tpl, length in layout:
         channels.append(SubChannel(ident, start, tpl, bytes(data[at:at + length])))
         at += length
-    return EtiFrame(data[6] >> 5, fic, tuple(channels))
+    return EtiFrame(data[6] >> 5, fic, tuple(channels), mode)
 
 
-def write_frame(count: int, fic: bytes, subchannels: tuple[SubChannel, ...]) -> bytes:
+def write_frame(count: int, fic: bytes, subchannels: tuple[SubChannel, ...], mode: int = 1) -> bytes:
     """One frame, for the built-in test multiplex: frame count and phase follow `count`, no time stamp."""
     length = len(fic) + sum(len(s.data) for s in subchannels)
     words = len(subchannels) + 1 + length // 4
-    header = bytearray([count % 250, 0x80 | len(subchannels), (count % 8) << 5 | 1 << 3 | words >> 8, words & 0xFF])
+    header = bytearray([count % 250, 0x80 | len(subchannels), (count % 8) << 5 | (mode % 4) << 3 | words >> 8, words & 0xFF])
     for s in subchannels:
         header += (s.ident << 26 | s.start_cu << 16 | s.tpl << 10 | len(s.data) // 8).to_bytes(4, "big")
     header += b"\xff\xff"

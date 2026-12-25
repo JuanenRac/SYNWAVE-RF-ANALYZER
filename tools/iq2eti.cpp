@@ -3,7 +3,7 @@
 // Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
-// synwave-iq2eti: DAB mode I demodulator, from a file of complex samples at 2.048 MS/s to ETI(NI). It only reads.
+// synwave-iq2eti: DAB demodulator of transmission modes I to IV, from a file of complex samples at 2.048 MS/s to ETI(NI). It only reads.
 
 #include <cmath>
 #include <cstdint>
@@ -30,7 +30,9 @@ constexpr const char* kUsage =
     "  INPUT   complex samples at 2048000 S/s: .cu8, .cs8, .cs16 or .cf32 (.raw and .iq are read as cu8), - for stdin\n"
     "  OUTPUT  ETI(NI) file, frames of 6144 bytes, - for stdout\n"
     "  --format cu8|cs8|cs16|cf32   when the name of the input does not say it\n"
+    "  --mode 1|2|3|4               transmission mode (default 1)\n"
     "  --search KHZ                 largest frequency error looked for (default 200, at most 250)\n"
+    "  --report-every N             also write the report every N transmission frames, for a live input\n"
     "  --memory X                   0 plain differential detection .. 0.9 long reference (default 0.25)\n"
     "  --subchannel ID:START:A|B:LEVEL:KBPS\n"
     "                               equal protection sub-channel given by hand, repeatable; the FIC is then not followed\n"
@@ -123,7 +125,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> names;
     std::vector<synwave::dab::SubChannel> layout;
     std::string format_name;
-    double search = 200, memory = 0.25;
+    double search = 200, memory = 0.25, mode = 1, every = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool more = i + 1 < argc;
@@ -133,6 +135,9 @@ int main(int argc, char** argv) {
         }
         bool ok = true;
         if (arg == "--format" && more) format_name = argv[++i];
+        else if (arg == "--mode" && more) {
+            ok = parse_number(argv[++i], 1, 4, mode) && mode == std::floor(mode);
+        } else if (arg == "--report-every" && more) ok = parse_number(argv[++i], 1, 100000, every) && every == std::floor(every);
         else if (arg == "--search" && more) ok = parse_number(argv[++i], 0, 250, search);
         else if (arg == "--memory" && more) ok = parse_number(argv[++i], 0, 0.9, memory);
         else if (arg == "--subchannel" && more) {
@@ -170,11 +175,23 @@ int main(int argc, char** argv) {
         return 2;
     }
 
+    const auto print_report = [](const synwave::dab::Report& r) {
+        std::fprintf(stderr,
+                     "{\"eti_frames\": %lld, \"transmission_frames\": %lld, \"frames_lost\": %lld, \"acquisitions\": %lld, "
+                     "\"fibs\": %lld, \"fib_crc_errors\": %lld, \"frequency_offset_hz\": %.1f, \"clock_offset_ppm\": %.1f, "
+                     "\"mer_db\": %.2f}\n",
+                     r.eti_frames, r.frames, r.lost, r.acquisitions, r.fibs, r.fib_errors, r.frequency_offset_hz,
+                     r.clock_offset_ppm, r.mer_db);
+        std::fflush(stderr);
+    };
+    // A pipe is flushed as it goes, so that the frames of a live input arrive without waiting.
+    const bool live = names[1] == "-";
     bool write_failed = false;
     synwave::dab::Receiver receiver([&](const std::vector<std::uint8_t>& frame) {
-        write_failed = write_failed || std::fwrite(frame.data(), 1, frame.size(), output.get()) != frame.size();
-    });
-    receiver.search_carriers = static_cast<int>(search);
+        write_failed = write_failed || std::fwrite(frame.data(), 1, frame.size(), output.get()) != frame.size() ||
+                       (live && std::fflush(output.get()) != 0);
+    }, static_cast<int>(mode));
+    receiver.search_hz = search * 1000.0;
     receiver.set_memory(memory);
     receiver.fixed_layout = std::move(layout);
 
@@ -182,6 +199,7 @@ int main(int argc, char** argv) {
     std::vector<std::uint8_t> raw(65536 * width);
     std::vector<Sample> samples;
     std::size_t held = 0;
+    long long reported = 0;
     for (;;) {
         const std::size_t got = std::fread(raw.data() + held, 1, raw.size() - held, input.get());
         held += got;
@@ -190,6 +208,10 @@ int main(int argc, char** argv) {
         receiver.push(samples.data(), samples.size());
         std::memmove(raw.data(), raw.data() + whole * width, held - whole * width);
         held -= whole * width;
+        if (every > 0 && receiver.report().frames - reported >= static_cast<long long>(every)) {
+            reported = receiver.report().frames;
+            print_report(receiver.report());
+        }
         if (got == 0 || write_failed) break;
     }
     receiver.finish();
@@ -199,11 +221,6 @@ int main(int argc, char** argv) {
     }
 
     const synwave::dab::Report r = receiver.report();
-    std::fprintf(stderr,
-                 "{\"eti_frames\": %lld, \"transmission_frames\": %lld, \"frames_lost\": %lld, \"acquisitions\": %lld, "
-                 "\"fibs\": %lld, \"fib_crc_errors\": %lld, \"frequency_offset_hz\": %.1f, \"clock_offset_ppm\": %.1f, "
-                 "\"mer_db\": %.2f}\n",
-                 r.eti_frames, r.frames, r.lost, r.acquisitions, r.fibs, r.fib_errors, r.frequency_offset_hz,
-                 r.clock_offset_ppm, r.mer_db);
+    print_report(r);
     return r.eti_frames > 0 ? 0 : 1;
 }

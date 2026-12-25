@@ -34,7 +34,7 @@ void crc_and_dispersal() {
 }
 
 void protection_tables() {
-    CHECK(dab::fic_profile().coded_bits() == dab::kFicBits);
+    CHECK(dab::fic_profile().coded_bits() == dab::mode_of(1).fic_bits);
     CHECK(dab::fic_profile().input_bits() == 768);
     for (int option = 0; option < 2; ++option)
         for (int level = 0; level < 4; ++level)
@@ -53,6 +53,31 @@ void protection_tables() {
         CHECK(padding == 0 || padding == 4 || padding == 8);
         CHECK(static_cast<int>(s.kept.size()) == s.profile.coded_bits());
     }
+}
+
+void modes() {
+    for (const dab::Mode& mode : dab::kModes) {
+        // Table 38: the frame lasts 96, 24, 24 and 48 ms; clause 5.1: its bits are the FIC and the CIFs.
+        CHECK(mode.frame() == 49152 * mode.cifs);
+        CHECK((mode.symbols - 1) * mode.symbol_bits() == mode.cifs * (mode.fic_bits + dab::kCifBits));
+        CHECK(dab::fic_profile(mode).coded_bits() == mode.fic_bits);
+        CHECK(dab::fic_profile(mode).input_bits() == 8 * mode.fic_bytes);
+        const auto table = dab::frequency_interleaver(mode);
+        CHECK(static_cast<int>(table.size()) == mode.carriers);
+        CHECK(std::set<int>(table.begin(), table.end()).size() == table.size());
+        for (int k : table) CHECK(k != 0 && 2 * std::abs(k) <= mode.carriers);
+        CHECK(static_cast<int>(dab::phase_reference(mode).size()) == mode.carriers + 1);
+    }
+    // Tables 45 to 47: the first carriers.
+    CHECK(dab::frequency_interleaver(dab::mode_of(2))[0] == -129 && dab::frequency_interleaver(dab::mode_of(2))[1] == -14);
+    CHECK(dab::frequency_interleaver(dab::mode_of(3))[0] == -65 && dab::frequency_interleaver(dab::mode_of(3))[1] == -14);
+    CHECK(dab::frequency_interleaver(dab::mode_of(4))[0] == -257 && dab::frequency_interleaver(dab::mode_of(4))[1] == -14);
+    std::vector<std::uint8_t> frame;
+    const std::vector<std::uint8_t> fic(128, 0xAA);
+    CHECK(dab::write_eti(9, fic.data(), {}, frame, dab::mode_of(3)));
+    CHECK(((frame[6] >> 3) & 3) == 3 && (((frame[6] & 7) << 8) | frame[7]) == 1 + 32);
+    CHECK(dab::write_eti(9, fic.data(), {}, frame, dab::mode_of(4)));
+    CHECK(((frame[6] >> 3) & 3) == 0 && (((frame[6] & 7) << 8) | frame[7]) == 1 + 24);
 }
 
 void interleaver_and_reference() {
@@ -90,7 +115,7 @@ void viterbi_corrects_errors() {
 }
 
 void eti_frame() {
-    const std::vector<std::uint8_t> fic(dab::kFicBytes, 0xAA);
+    const std::vector<std::uint8_t> fic(96, 0xAA);
     std::vector<dab::EtiStream> streams = {{3, 12, 0x22, std::vector<std::uint8_t>(192, 0x11)}};
     std::vector<std::uint8_t> frame;
     CHECK(dab::write_eti(5 * 250 + 3, fic.data(), streams, frame));
@@ -105,9 +130,10 @@ void eti_frame() {
 }
 
 void nothing_is_written_without_a_signal() {
+    for (const dab::Mode& mode : dab::kModes) {
     int frames = 0;
-    dab::Receiver receiver([&](const std::vector<std::uint8_t>&) { ++frames; });
-    std::vector<dab::Sample> samples(3 * dab::kFrame);
+    dab::Receiver receiver([&](const std::vector<std::uint8_t>&) { ++frames; }, mode.id);
+    std::vector<dab::Sample> samples(static_cast<std::size_t>(3 * dab::mode_of(1).frame()));
     receiver.push(samples.data(), samples.size());  // silence
     unsigned state = 12345;
     for (dab::Sample& s : samples) {
@@ -119,6 +145,7 @@ void nothing_is_written_without_a_signal() {
     receiver.push(samples.data(), samples.size());  // noise
     receiver.finish();
     CHECK(frames == 0 && receiver.report().frames == 0);
+    }
 }
 
 }  // namespace
@@ -126,6 +153,7 @@ void nothing_is_written_without_a_signal() {
 int main() {
     crc_and_dispersal();
     protection_tables();
+    modes();
     interleaver_and_reference();
     viterbi_corrects_errors();
     eti_frame();

@@ -13,6 +13,7 @@
     python -m synwave_analyzer history folder
     python -m synwave_analyzer sweep band.csv --start 87.5e6 --stop 108e6 --rtl | --synthetic
     python -m synwave_analyzer dab-synth dab.cu8 [--eti multiplex.eti]   # a DAB file, nothing is transmitted
+    python -m synwave_analyzer dab-live out.eti --synthetic | --rtl [--mode 1] [--seconds 5]   # live IQ to ETI
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ from . import iq, receiver, sources, survey
 from . import sweep as sweeping
 from .config import ConfigError
 from .dab import eti, modulator, pattern, tables
+from .dab.live import LiveDemodulator, ReceiverInput, SimulatedInput
 from .measure import MeasureError
 from .scene import Scene, synthetic_block
 from .service import Analyzer, Source, make_server
@@ -83,13 +85,14 @@ DAB_CENTER_HZ = 227_360_000
 
 
 def dab_synth(args: argparse.Namespace) -> None:
-    """A SYNTHETIC recording of a DAB multiplex, from an ETI(NI) file or from the built-in test multiplex."""
+    """A SYNTHETIC recording of a DAB multiplex, from an ETI(NI) file (which says its mode) or from the built-in test
+    multiplex in the mode asked for."""
     if args.frames < 1:
         raise MeasureError("at least one transmission frame is needed")
     if args.eti:
         data = Path(args.eti).read_bytes()[: args.frames * tables.CIFS_PER_FRAME * eti.FRAME_BYTES + 3 * eti.FRAME_BYTES]
     else:
-        data = pattern.eti_stream(args.frames * tables.CIFS_PER_FRAME)
+        data = pattern.eti_stream(args.frames * tables.MODES[args.mode].cifs, args.mode)
     try:
         frames = eti.read_stream(data)
     except eti.EtiError as error:
@@ -107,6 +110,30 @@ def dab_synth(args: argparse.Namespace) -> None:
     iq.write_file(args.out, iq.encode(samples, iq.format_of(Path(args.out))), rate, center, "synthetic")
 
 
+def dab_live(args: argparse.Namespace, config: receiver.ReceiverConfig, frequency: int | None) -> int:
+    """Demodulate a live input to ETI for a while: SIMULATED, or an RTL-SDR (reception only)."""
+    if not args.seconds or args.seconds <= 0:
+        raise MeasureError("--seconds has to be positive")
+    mode = config.iq2eti_mode if args.mode is None else args.mode
+    command = [args.iq2eti] if args.iq2eti else config.iq2eti_command
+    if args.rtl:
+        source = ReceiverInput(replace(config, frequency_hz=DAB_CENTER_HZ if frequency is None else frequency))
+    else:
+        source = SimulatedInput(mode)
+    with open(args.out, "wb") as out:
+        live = LiveDemodulator(source, command, mode, output=out, seconds=args.seconds)
+        live.start()
+        try:
+            live.wait()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            live.stop()
+    status = live.status()
+    print(json.dumps(status, indent=2))
+    return 0 if status["eti_frames"] and status["state"] != "error" else 1
+
+
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(prog="synwave_analyzer", description="Receive-only analyzer. Levels are relative, not calibrated.")
     top.add_argument("--config", default=str(receiver.DEFAULT_PATH), help="receiver settings file")
@@ -122,12 +149,21 @@ def parser() -> argparse.ArgumentParser:
     dab.add_argument("--eti", help="ETI(NI) file to modulate; without it a simulated test multiplex")
     dab.add_argument("--frames", type=int, default=3, help="transmission frames of 96 ms")
     dab.add_argument("--oversample", type=int, default=1, choices=(1, 2, 4), help="times 2.048 MS/s")
-    dab.add_argument("--window", type=int, default=64, help="raised cosine between symbols, in samples; 0 for none")
+    dab.add_argument("--window", type=int, help="raised cosine between symbols, in samples (64 in mode I); 0 for none")
+    dab.add_argument("--mode", type=int, default=1, choices=(1, 2, 3, 4), help="transmission mode of the test multiplex")
     dab.add_argument("--snr", type=float, help="add simulated noise, in dB within the multiplex")
     dab.add_argument("--offset-hz", type=float, default=0.0, help="add a simulated frequency error")
     dab.add_argument("--delay", type=int, default=0, help="start the recording this many samples late")
     dab.add_argument("--tii", action="append", default=[], metavar="MAIN:SUB",
                      help="simulate the identification of a transmitter (main 0-69, sub 0-23); may be repeated")
+    live = commands.add_parser("dab-live", help="demodulate a live input to ETI; reception only")
+    live.add_argument("out", help="ETI(NI) file to write")
+    live.add_argument("--mode", type=int, choices=(1, 2, 3, 4), help="transmission mode (iq2eti_mode of the settings)")
+    live.add_argument("--seconds", type=float, default=5.0, help="length of signal to take")
+    live.add_argument("--iq2eti", help="the synwave-iq2eti program (iq2eti_command of the settings)")
+    feed = live.add_mutually_exclusive_group(required=True)
+    feed.add_argument("--rtl", action="store_true", help="receive with an RTL-SDR (never tried with a real device)")
+    feed.add_argument("--synthetic", action="store_true", help="SIMULATED multiplex at the pace of a receiver")
     band = commands.add_parser("sweep", help="measure a band wider than the receiver sees at once")
     band.add_argument("out", help="CSV file to write")
     band.add_argument("--start", type=float, required=True, help="first frequency, in hertz")
@@ -169,7 +205,8 @@ def main(argv: list[str] | None = None) -> int:
                 rate = 2_048_000
             if device == "airspy" and loaded not in receiver.AIRSPY_RATES_HZ:
                 rate = receiver.AIRSPY_RATES_HZ[0]
-        config = receiver.load(args.config, frequency_hz=frequency, block_seconds=getattr(args, "seconds", None), device=device,
+        seconds = None if args.command == "dab-live" else getattr(args, "seconds", None)
+        config = receiver.load(args.config, frequency_hz=frequency, block_seconds=seconds, device=device,
                                sample_rate_hz=rate)
         if args.command == "synth":
             block = synthetic_block(config)
@@ -177,6 +214,8 @@ def main(argv: list[str] | None = None) -> int:
                           block.center_hz, "synthetic")
         elif args.command == "dab-synth":
             dab_synth(args)
+        elif args.command == "dab-live":
+            return dab_live(args, config, frequency)
         elif args.command == "capture":
             if iq.format_of(Path(args.out)) != "cu8":
                 raise MeasureError("an RTL-SDR recording is a .cu8 file")
@@ -226,7 +265,12 @@ def main(argv: list[str] | None = None) -> int:
 
             if args.no_tuning:
                 tuner, sweeper = None, None
-            analyzer = Analyzer(config, read, tuner=tuner, sweeper=sweeper, scene=scene)
+            maker = None
+            if scene is not None:
+                def maker(mode: int) -> LiveDemodulator:
+                    return LiveDemodulator(SimulatedInput(mode), config.iq2eti_command, mode)
+
+            analyzer = Analyzer(config, read, tuner=tuner, sweeper=sweeper, scene=scene, live=maker)
             if args.history:
                 if args.history_seconds <= 0 or args.history_days < 0:
                     raise ConfigError("--history-seconds has to be positive and --history-days not negative")
@@ -235,6 +279,8 @@ def main(argv: list[str] | None = None) -> int:
             server = make_server(analyzer)
             stop = threading.Event()
             threading.Thread(target=analyzer.run, args=(stop,), daemon=True).start()
+            if config.iq2eti and maker is not None:
+                analyzer.set_live({"enabled": True})
             print(f"http://{config.listen_host}:{server.server_address[1]}/api/v1/analyzer", flush=True)
             try:
                 server.serve_forever()
@@ -244,6 +290,7 @@ def main(argv: list[str] | None = None) -> int:
                 if analyzer.history is not None:
                     analyzer.history.flush()
                 stop.set()
+                analyzer.stop_live()
                 server.server_close()
     except (MeasureError, ConfigError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)

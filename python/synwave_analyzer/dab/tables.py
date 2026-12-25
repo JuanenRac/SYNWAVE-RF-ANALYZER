@@ -3,9 +3,14 @@
 # Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 # GPL-3.0-or-later - see LICENSE
 # =============================================================================
-"""Constants and tables of DAB transmission mode I, from ETSI EN 300 401 V2.1.1 (the clause is named at each one)."""
+"""Constants and tables of DAB, from ETSI EN 300 401 (the clause is named at each one).
+
+The module constants are those of transmission mode I, the one the measurements use; `MODES` holds all four, which the
+modulator takes. Modes II, III and IV are those of version 1.4.1; later versions keep mode I only.
+"""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import lru_cache
 
 # Clause 14.2, table 22. Durations are in elementary periods of 1/2048000 s.
@@ -24,6 +29,30 @@ CIF_BITS = 55296
 CU_BITS = 64
 CAPACITY_UNITS = 864
 FIC_CODEWORD_BITS = 2304
+
+
+@dataclass(frozen=True)
+class Mode:
+    """Clause 14.2, table 38, and clause 5.1: one transmission mode (durations in samples of 1/2048000 s)."""
+    number: int
+    carriers: int
+    useful: int
+    guard: int
+    null: int
+    symbols: int  # without the null symbol
+    cifs: int  # CIFs of a transmission frame
+    fic_codeword_bits: int  # coded FIC bits that go with one CIF
+    fic_bytes: int  # FIB bytes that go with one CIF
+
+    @property
+    def frame(self) -> int:
+        return self.null + self.symbols * (self.useful + self.guard)
+
+
+MODES = {m.number: m for m in (Mode(1, CARRIERS, TU, GUARD, TNULL, SYMBOLS, CIFS_PER_FRAME, FIC_CODEWORD_BITS, 96),
+                               Mode(2, 384, 512, 126, 664, 76, 1, 2304, 96),
+                               Mode(3, 192, 256, 63, 345, 153, 1, 3072, 128),
+                               Mode(4, 768, 1024, 252, 1328, 76, 2, 2304, 96))}
 
 
 def _prbs(length: int) -> list[int]:
@@ -95,18 +124,19 @@ def eep_bitrate_kbps(size_cu: int, option: int, level: int) -> int | None:
 INTERLEAVING_DELAYS = (0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15)
 
 
-@lru_cache(maxsize=1)
-def frequency_interleaver() -> tuple[int, ...]:
-    """Clause 14.6.1: carrier index k of the QPSK symbol n."""
+@lru_cache(maxsize=4)
+def frequency_interleaver(mode: int = 1) -> tuple[int, ...]:
+    """Clause 14.6: carrier index k of the QPSK symbol n."""
+    size = MODES[mode].useful
     value, out = 0, []
-    for _ in range(TU):
-        if 256 <= value <= 1792 and value != 1024:
-            out.append(value - 1024)
-        value = (13 * value + 511) % TU
+    for _ in range(size):
+        if size // 8 <= value <= size - size // 8 and value != size // 2:
+            out.append(value - size // 2)
+        value = (13 * value + size // 4 - 1) % size
     return tuple(out)
 
 
-# Clause 14.3.2, tables 23 and 24: (i, n) of each group of 32 carriers, from k = -768 and from k = 1.
+# Clause 14.3.2: (i, n) of each group of 32 carriers of mode I, from k = -768 and from k = 1.
 _GROUPS_BELOW = ((0, 1), (1, 2), (2, 0), (3, 1), (0, 3), (1, 2), (2, 2), (3, 3), (0, 2), (1, 1), (2, 2), (3, 3),
                  (0, 1), (1, 2), (2, 3), (3, 3), (0, 2), (1, 2), (2, 2), (3, 1), (0, 1), (1, 3), (2, 1), (3, 2))
 _GROUPS_ABOVE = ((0, 3), (3, 1), (2, 1), (1, 1), (0, 2), (3, 2), (2, 1), (1, 0), (0, 2), (3, 2), (2, 3), (1, 3),
@@ -115,15 +145,24 @@ _H = ((0, 2, 0, 0, 0, 0, 1, 1, 2, 0, 0, 0, 2, 2, 1, 1),
       (0, 3, 2, 3, 0, 1, 3, 0, 2, 1, 2, 3, 2, 3, 3, 0),
       (0, 0, 0, 2, 0, 2, 1, 3, 2, 2, 0, 2, 2, 0, 1, 3),
       (0, 1, 2, 1, 0, 3, 3, 2, 2, 3, 2, 1, 2, 1, 3, 2))  # the second half of each row repeats the first
+# The same for modes II, III and IV (tables 40 to 42 of version 1.4.1).
+_GROUPS = {
+    1: (_GROUPS_BELOW, _GROUPS_ABOVE),
+    2: (((0, 2), (1, 3), (2, 2), (3, 2), (0, 1), (1, 2)), ((2, 0), (1, 2), (0, 2), (3, 1), (2, 0), (1, 3))),
+    3: (((0, 2), (1, 3), (2, 0)), ((3, 2), (2, 2), (1, 2))),
+    4: (((0, 0), (1, 1), (2, 1), (3, 2), (0, 2), (1, 2), (2, 0), (3, 3), (0, 3), (1, 1), (2, 3), (3, 2)),
+        ((0, 0), (3, 1), (2, 0), (1, 2), (0, 0), (3, 1), (2, 2), (1, 2), (0, 2), (3, 1), (2, 3), (1, 0))),
+}
 
 _QUARTERS = (1 + 0j, 1j, -1 + 0j, -1j)
 
 
-@lru_cache(maxsize=1)
-def phase_reference() -> tuple[tuple[int, complex], ...]:
-    """(k, z) of the phase reference symbol for the 1536 carriers in rising k."""
+@lru_cache(maxsize=4)
+def phase_reference(mode: int = 1) -> tuple[tuple[int, complex], ...]:
+    """(k, z) of the phase reference symbol for the carriers in rising k."""
     out = []
-    for first, groups in ((-768, _GROUPS_BELOW), (1, _GROUPS_ABOVE)):
+    below, above = _GROUPS[mode]
+    for first, groups in ((-32 * len(below), below), (1, above)):
         for index, (row, n) in enumerate(groups):
             start = first + 32 * index
             out += [(start + j, _QUARTERS[(_H[row][j % 16] + n) % 4]) for j in range(32)]

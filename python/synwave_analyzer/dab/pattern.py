@@ -34,8 +34,8 @@ def _label(extension: int, ident: int, text: str) -> bytes:
     return _fig(1, data + (0xFF00).to_bytes(2, "big"))
 
 
-def fic(count: int) -> bytes:
-    """The three FIBs of logical frame `count`."""
+def fic(count: int, mode: int = 1) -> bytes:
+    """The FIBs of logical frame `count`: three, or four in transmission mode III."""
     cif = count % 5000
     information = _fig(0, bytes([0, EID >> 8, EID & 0xFF, cif // 250, cif % 250]))
     organisation = bytearray([1])
@@ -49,16 +49,17 @@ def fic(count: int) -> bytes:
     second = _fib(_label(0, EID, ENSEMBLE_LABEL) if count % 2 == 0 else _label(1, SERVICES[0][0], SERVICES[0][1]), country)
     third = _fib(_label(1, SERVICES[1][0], SERVICES[1][1]) if count % 2 == 0
                  else _label(1, SERVICES[0][0], SERVICES[0][1]))
-    return first + second + third
+    out = first + second + third
+    return out + _fib(_label(0, EID, ENSEMBLE_LABEL)) if mode == 3 else out
 
 
-def eti_frame(count: int) -> bytes:
+def eti_frame(count: int, mode: int = 1) -> bytes:
     channels = tuple(
         SubChannel(ident, start, 0x20 | option << 2 | (level - 1),
                    bytes((count + ident * 37 + i) & 0xFF for i in range(bitrate * 3)))
         for _, _, ident, start, _, bitrate, option, level in SERVICES)
-    return write_frame(count, fic(count), channels)
+    return write_frame(count, fic(count, mode), channels, mode)
 
 
-def eti_stream(frames: int) -> bytes:
-    return b"".join(eti_frame(count) for count in range(frames))
+def eti_stream(frames: int, mode: int = 1) -> bytes:
+    return b"".join(eti_frame(count, mode) for count in range(frames))
