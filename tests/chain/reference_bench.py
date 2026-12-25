@@ -9,7 +9,7 @@
                                            [--fpga-model BINARY] [--report FILE.md]
 
 ODR-DabMux builds multiplexes of pseudo-random sub-channels (odr-dabmux and odr-dabmod on the PATH), ODR-DabMod modulates
-them, impair.py damages the recording with a fixed seed, and every decoded byte is compared with the ETI the multiplexer
+them (in transmission mode III, which the multiplexer cannot build, it modulates the test multiplex of this repository), impair.py damages the recording with a fixed seed, and every decoded byte is compared with the ETI the multiplexer
 wrote. With --fpga-model (fpga_vectors.cpp) the multiplexes with equal protection go also through the model of the
 modulator of SYNWAVE-FPGA. The other demodulators are run on the same recordings. The exit code is 1 when synwave-iq2eti misses a byte in a
 case it has to decode; the others are only reported.
@@ -28,8 +28,10 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 import compare_eti  # noqa: E402
 import impair  # noqa: E402
+from synwave_analyzer.dab import pattern  # noqa: E402
 
 # (bit rate, protection level) of the 64 rows of the unequal protection table, with the capacity units of each.
 UEP = [(32, 5, 16), (32, 4, 21), (32, 3, 24), (32, 2, 29), (32, 1, 35), (48, 5, 24), (48, 4, 29), (48, 3, 35),
@@ -122,8 +124,12 @@ def reference_vectors(name: str, rows: list, frames: int, work: Path) -> tuple[P
     """The ETI of the multiplexer and the samples of the modulator for it."""
     eti, config, ini, samples = (work / f"{name}{suffix}" for suffix in (".eti", ".mux", ".ini", ".ref.cf32"))
     eti.unlink(missing_ok=True)
-    config.write_text(mux_config(rows, frames, eti, mode_of(name)), encoding="utf-8")
-    subprocess.run(["odr-dabmux", str(config)], check=True, capture_output=True, timeout=600)
+    if mode_of(name) == 3:
+        # ODR-DabMux 4.4 stops on the fourth FIB of mode III.
+        eti.write_bytes(pattern.eti_stream(frames, 3))
+    else:
+        config.write_text(mux_config(rows, frames, eti, mode_of(name)), encoding="utf-8")
+        subprocess.run(["odr-dabmux", str(config)], check=True, capture_output=True, timeout=600)
     ini.write_text(f"[log]\nsyslog=0\n[input]\ntransport=file\nsource={eti}\nloop=0\n[modulator]\nmode={mode_of(name)}\ngainmode=var\n"
                    f"rate=2048000\n[tii]\nenable=0\n[output]\noutput=file\n[fileoutput]\nfilename={samples}\n"
                    f"format=complexf\n", encoding="utf-8")

@@ -88,7 +88,7 @@ Read it with these limits in mind. The other two are made to be used live with a
 
 - A sample rate of 2.048 MS/s only. The transmission mode has to be said.
 - The live input has only been tried on a simulated signal; no radio has been connected.
-- Modes II, III and IV have only been tried on synthetic recordings; the comparison with other demodulators below is of mode I.
+- Modes II, III and IV have only been tried on synthetic recordings. The workflow also has ODR-DabMod modulate them (the mode III multiplex is the one of this package, ODR-DabMux does not build it) and they come back byte for byte; the comparison with other demodulators below is of mode I.
 - A change of the configuration of the multiplex is followed from the FIC, without applying it at the announced instant: a few frames around it can be wrong.
 - Tried with static echoes; not with a moving receiver (fading).
 - Transmitter identification (TII) is ignored.
