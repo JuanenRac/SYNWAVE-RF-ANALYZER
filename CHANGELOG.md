@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Documentation
+
+- README (eight languages): the calibration through SYNWAVE-SERVER and its 5 MHz span; levels are relative only without a calibration profile.
+
 ### Added
 
 - Calibration against a reference you give: level (dBFS to dBm) and frequency error (ppm), off as it comes (`calibration` in the settings, `calibration enable` or the API). Tried on synthetic captures only, never on a real device.
