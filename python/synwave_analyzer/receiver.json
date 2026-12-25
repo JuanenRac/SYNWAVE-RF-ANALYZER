@@ -23,5 +23,8 @@
   "hackrf_lna_db": 16,
   "soapy_args": "",
   "markers_hz": [],
-  "audio_deemphasis_us": 50.0
+  "audio_deemphasis_us": 50.0,
+  "iq2eti": false,
+  "iq2eti_mode": 1,
+  "iq2eti_command": ["synwave-iq2eti"]
 }

@@ -8,6 +8,8 @@
 A client can switch parts of the report (and, on the synthetic signal only, put simulated faults in it) with
 `POST .../options`, change where the receiver listens (frequency, width, gain) with `POST .../tuning`, set the markers with
 `POST .../markers` and ask for a sweep of a wide band with `POST .../sweep`; all of it is reception, nothing here can transmit.
+`POST .../iq2eti` switches a live demodulation to ETI on and off (on the simulated input only; off at the start unless the
+settings say otherwise) and `GET .../iq2eti` says how it goes.
 
 Clients (SYNWAVE-SERVER is the intended one) get JSON. A value that was not measured is null, never zero; when a capture
 fails the last results stay, marked stale, with their age.
@@ -32,6 +34,7 @@ import numpy as np
 from . import __version__, bands, logbook
 from . import sweep as sweeping
 from .config import ConfigError
+from .dab.live import LiveDemodulator
 from .dab.receiver import FEATURES as DAB_FEATURES
 from .dab.receiver import analyse as dab_report
 from .fm import MpxPowerWindow
@@ -52,6 +55,8 @@ DAB_BAND_HZ = (174_000_000.0, 240_000_000.0)
 Source = Callable[[], IqBlock]
 #: Gives the source of blocks of some settings; None where the receiver cannot be tuned (a recording).
 Tuner = Callable[[ReceiverConfig], Source]
+#: Gives a live demodulation (not yet started) of a transmission mode; None where there is no simulated input.
+LiveMaker = Callable[[int], LiveDemodulator]
 #: The widths (sample rates of the receiver) a client may ask for.
 TUNING_SPANS_HZ = (1_024_000, 1_536_000, 2_048_000, 2_400_000)
 #: Parts of a report that a client may switch on and off.
@@ -119,8 +124,14 @@ class Analyzer:
     """The results of the latest block of a source."""
 
     def __init__(self, config: ReceiverConfig, source: Source, clock: Callable[[], float] = time.time,
-                 tuner: Tuner | None = None, sweeper: SweepCapture | None = None, scene: Scene | None = None) -> None:
+                 tuner: Tuner | None = None, sweeper: SweepCapture | None = None, scene: Scene | None = None,
+                 live: LiveMaker | None = None) -> None:
         self.config = config
+        self.live_maker = live
+        self.live: LiveDemodulator | None = None
+        self.live_mode = config.iq2eti_mode
+        #: One switch at a time.
+        self.live_lock = threading.Lock()
         #: The synthetic signal, when that is what is measured: the only one that takes simulated faults.
         self.scene = scene
         self.features = {name: getattr(config, name) for name in FEATURES}
@@ -369,6 +380,42 @@ class Analyzer:
         self.wake.set()
         return answer
 
+    def set_live(self, body: object) -> dict:
+        """Switch the live demodulation on or off; the mode can be given with it. Simulated input only."""
+        if not isinstance(body, dict) or "enabled" not in body or set(body) - {"enabled", "mode"}:
+            raise ConfigError("enabled, and optionally mode, and nothing else")
+        enabled, mode = body["enabled"], body.get("mode", self.live_mode)
+        if not isinstance(enabled, bool):
+            raise ConfigError("enabled has to be true or false")
+        if isinstance(mode, bool) or mode not in (1, 2, 3, 4) or not isinstance(mode, int):
+            raise ConfigError("mode is 1, 2, 3 or 4")
+        if self.live_maker is None:
+            raise NotTunable("the service demodulates only the simulated input (--synthetic); use dab-live for a receiver")
+        with self.live_lock:
+            running = self.live is not None and self.live.status()["state"] in ("starting", "running")
+            if not (enabled and running and mode == self.live_mode):
+                self._stop_live()
+                self.live_mode = mode
+                if enabled:
+                    live = self.live_maker(mode)
+                    live.start()
+                    self.live = live
+        return self.live_document()
+
+    def _stop_live(self) -> None:
+        live, self.live = self.live, None
+        if live is not None:
+            live.stop()
+
+    def stop_live(self) -> None:
+        with self.live_lock:
+            self._stop_live()
+
+    def live_document(self) -> dict:
+        live = self.live
+        head = {"available": self.live_maker is not None, "enabled": live is not None, "mode": self.live_mode}
+        return head if live is None else {**head, **live.status()}
+
     def _take_tuning(self) -> None:
         with self.lock:
             config, self.pending = self.pending, None
@@ -448,6 +495,8 @@ class Analyzer:
                 return {**head, "fm": None if latest is None else latest["fm"]}
             if path == API + "/dab":
                 return {**head, "dab": None if latest is None else latest["dab"]}
+            if path == API + "/iq2eti":
+                return {**head, "iq2eti": self.live_document()}
             if path == API + "/waterfall":
                 spectrum = None if latest is None else latest["spectrum"]
                 return {**head,
@@ -507,7 +556,7 @@ def make_server(analyzer: Analyzer) -> ThreadingHTTPServer:
                 self.reply(403, {"error": "forbidden"})
                 return
             action = {API + "/tuning": "tuning", API + "/markers": "markers", API + "/sweep": "sweep",
-                      API + "/options": "options"}.get(self.path)
+                      API + "/options": "options", API + "/iq2eti": "iq2eti"}.get(self.path)
             if action is None:
                 self.reply(404, {"error": "not_found"})
                 return
@@ -525,6 +574,8 @@ def make_server(analyzer: Analyzer) -> ThreadingHTTPServer:
                     done = {"tuning": analyzer.retune(asked)}
                 elif action == "options":
                     done = {"options": analyzer.set_options(asked)}
+                elif action == "iq2eti":
+                    done = {"iq2eti": analyzer.set_live(asked)}
                 elif action == "markers":
                     done = {"markers_hz": analyzer.set_markers(asked)}
                 else:

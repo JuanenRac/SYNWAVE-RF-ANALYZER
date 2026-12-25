@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- `synwave-iq2eti`: transmission modes II, III and IV (`--mode`), besides mode I, with the FIC of four FIBs of mode III; tried on synthetic recordings only.
+- The modulator makes all four modes (`dab-synth --mode`); transmitter identification stays with mode I.
+- Live input to ETI: `dab-live`, from a SIMULATED multiplex at the pace of a receiver or from the stream of an RTL-SDR (reception only, never tried with a real device).
+- The service has a switch for the live demodulation on the simulated input (`iq2eti` in the settings, `GET` and `POST /api/v1/analyzer/iq2eti`), off as it comes.
+- `synwave-iq2eti --report-every` writes its report while it runs, and flushes each ETI frame to a pipe.
+
 - README (eight languages) and architecture page: what the repository does today and the current number of automated tests.
 - CI: a push starts the workflow only on `main`, so a pull request is checked once.
 

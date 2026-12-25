@@ -75,7 +75,14 @@ def multiplexes() -> dict[str, list[tuple[str, int, int]]]:
     for number, rows in enumerate(pack([("UEP", rate, level) for rate, level, _ in UEP])):
         out[f"uep{number}"] = rows
     out["fpga"] = [("EEP_A", 64, 3), ("EEP_A", 8, 1), ("EEP_B", 96, 2), ("EEP_A", 128, 4), ("EEP_A", 8, 2)]
+    for mode in (2, 3, 4):
+        out[f"mode{mode}"] = out["mixed"]
     return out
+
+
+def mode_of(mux: str) -> int:
+    """The transmission mode of a multiplex of the bench."""
+    return int(mux[4:]) if mux.startswith("mode") else 1
 
 
 def layer_two_file(path: Path, rate: int, frames: int = 512) -> None:
@@ -87,8 +94,8 @@ def layer_two_file(path: Path, rate: int, frames: int = 512) -> None:
     path.write_bytes(b"".join(header + source.integers(0, 255, 3 * rate - 4, dtype=np.uint8).tobytes() for _ in range(frames)))
 
 
-def mux_config(rows: list[tuple[str, int, int]], frames: int, eti: Path) -> str:
-    text = [f"general {{\n    dabmode 1\n    nbframes {frames}\n    syslog false\n    tist false\n}}",
+def mux_config(rows: list[tuple[str, int, int]], frames: int, eti: Path, mode: int = 1) -> str:
+    text = [f"general {{\n    dabmode {mode}\n    nbframes {frames}\n    syslog false\n    tist false\n}}",
             'ensemble {\n    id 0x4fff\n    ecc 0xe1\n    local-time-offset 0\n    label "Bench"\n    shortlabel "Bench"\n}']
     services, subchannels, components = [], [], []
     for n, (profile, rate, level) in enumerate(rows, 1):
@@ -115,9 +122,9 @@ def reference_vectors(name: str, rows: list, frames: int, work: Path) -> tuple[P
     """The ETI of the multiplexer and the samples of the modulator for it."""
     eti, config, ini, samples = (work / f"{name}{suffix}" for suffix in (".eti", ".mux", ".ini", ".ref.cf32"))
     eti.unlink(missing_ok=True)
-    config.write_text(mux_config(rows, frames, eti), encoding="utf-8")
+    config.write_text(mux_config(rows, frames, eti, mode_of(name)), encoding="utf-8")
     subprocess.run(["odr-dabmux", str(config)], check=True, capture_output=True, timeout=600)
-    ini.write_text(f"[log]\nsyslog=0\n[input]\ntransport=file\nsource={eti}\nloop=0\n[modulator]\nmode=1\ngainmode=var\n"
+    ini.write_text(f"[log]\nsyslog=0\n[input]\ntransport=file\nsource={eti}\nloop=0\n[modulator]\nmode={mode_of(name)}\ngainmode=var\n"
                    f"rate=2048000\n[tii]\nenable=0\n[output]\noutput=file\n[fileoutput]\nfilename={samples}\n"
                    f"format=complexf\n", encoding="utf-8")
     subprocess.run(["odr-dabmod", str(ini)], check=True, capture_output=True, timeout=600)
@@ -156,6 +163,9 @@ CASES = {
     **{name: ({"snr_db": 15.0, "delay": 100}, name, True) for name in multiplexes() if name.startswith(("eep", "uep"))},
     "fpga_model_clean": ({}, "fpga", True),
     "fpga_model_noisy": ({"snr_db": 10.0, "offset_hz": -7400.0, "delay": 4000, "ppm": 30.0}, "fpga", True),
+    # Transmission modes II to IV; the other demodulators are only made for mode I.
+    **{f"mode{m}_clean": ({}, f"mode{m}", True) for m in (2, 3, 4)},
+    **{f"mode{m}_noisy": ({"snr_db": 12.0, "offset_hz": 21_300.0, "delay": 2000, "ppm": 30.0}, f"mode{m}", True) for m in (2, 3, 4)},
 }
 
 
@@ -210,10 +220,13 @@ def main() -> int:
         total = original.stat().st_size // 6144
         row = [case]
         for tool in tools:
+            if tool != "synwave-iq2eti" and mode_of(mux) != 1:
+                row.append("mode I only")
+                continue
             out = work / "case.eti"
             out.unlink(missing_ok=True)
             if tool == "synwave-iq2eti":
-                cpu, _, err = timed([options.ours, str(recording), str(out)])
+                cpu, _, err = timed([options.ours, str(recording), str(out), "--mode", str(mode_of(mux))])
             elif tool == "dab2eti":
                 cpu, _, err = timed([*shlex.split(options.dab2eti), str(recording)], out)
             else:

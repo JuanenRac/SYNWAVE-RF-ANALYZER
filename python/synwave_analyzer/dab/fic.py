@@ -25,7 +25,8 @@ def _text(raw: bytes, charset: int) -> str:
 
 
 class Multiplex:
-    def __init__(self) -> None:
+    def __init__(self, mode: int = 1) -> None:
+        self.mode = mode
         self.fibs = 0
         self.crc_errors = 0
         self.eid: int | None = None
@@ -149,7 +150,7 @@ class Multiplex:
                 "ecc": None if self.ecc is None else f"{self.ecc:02X}",
                 "label": None if self.label is None else self.label[0],
                 "short_label": None if self.label is None else self.label[1],
-                "mode": 1,
+                "mode": self.mode,
             }
         return {
             "ensemble": ensemble,

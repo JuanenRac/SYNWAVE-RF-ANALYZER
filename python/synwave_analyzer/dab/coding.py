@@ -14,7 +14,8 @@ from .tables import PRBS, TAIL_VECTOR, puncturing_vector
 #: Generator polynomials of clause 11.1.1 (octal), the current bit is the most significant of seven.
 GENERATORS = (0o133, 0o171, 0o145, 0o133)
 _OUTPUT = tuple(tuple(bin(register & g).count("1") & 1 for g in GENERATORS) for register in range(128))
-FIC_PROFILE = ((21, 16), (3, 15))  # clause 11.2.1, mode I
+FIC_PROFILE = ((21, 16), (3, 15))  # clause 11.2.1, modes I, II and IV
+FIC_PROFILE_III = ((29, 16), (3, 15))  # clause 11.2.2, mode III
 
 
 def bits_of(data: bytes) -> list[int]:

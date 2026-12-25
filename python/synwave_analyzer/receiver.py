@@ -74,6 +74,12 @@ class ReceiverConfig:
     simulation_faults: bool = True
     #: A recording that `serve --synthetic` plays instead of the synthetic signal; empty for none.
     replay_file: str = ""
+    #: Live demodulation to ETI in the service, on a SIMULATED input; off unless switched on (also at run time).
+    iq2eti: bool = False
+    #: Transmission mode of the live demodulation, 1 to 4.
+    iq2eti_mode: int = 1
+    #: The demodulator program built from this repository (`synwave-iq2eti`), and first arguments.
+    iq2eti_command: list[str] = field(default_factory=lambda: ["synwave-iq2eti"])
 
     def __post_init__(self) -> None:
         def need(ok: bool, name: str) -> None:
@@ -108,6 +114,8 @@ class ReceiverConfig:
         need(bool(self.listen_host), "listen_host")
         need(self.token_sha256 == "" or re.fullmatch(r"[0-9a-f]{64}", self.token_sha256) is not None, "token_sha256")
         need(bool(self.rtl_sdr_command), "rtl_sdr_command")
+        need(self.iq2eti_mode in (1, 2, 3, 4), "iq2eti_mode")
+        need(bool(self.iq2eti_command), "iq2eti_command")
         need(3 <= self.detect_threshold_db <= 60, "detect_threshold_db")
         need(0 <= self.detect_min_width_hz <= 1_000_000, "detect_min_width_hz")
 

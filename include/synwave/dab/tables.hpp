@@ -3,7 +3,8 @@
 // Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
-// Constants, tables and protection profiles of DAB transmission mode I, from ETSI EN 300 401 (the clause is named at each one).
+// Constants, tables and protection profiles of DAB transmission modes I to IV, from ETSI EN 300 401 (the clause is named at
+// each one). Modes II, III and IV are those of version 1.4.1; later versions keep mode I only.
 #pragma once
 
 #include <array>
@@ -13,23 +14,37 @@
 
 namespace synwave::dab {
 
-// Clause 14.2: durations in samples of 1/2048000 s.
 constexpr int kSampleRate = 2'048'000;
-constexpr int kCarriers = 1536;
-constexpr int kUseful = 2048;
-constexpr int kGuard = 504;
-constexpr int kSymbol = kUseful + kGuard;
-constexpr int kNull = 2656;
-constexpr int kSymbols = 76;  // without the null symbol
-constexpr int kFrame = kNull + kSymbols * kSymbol;
-// Clauses 5.1, 11.2 and 13.
-constexpr int kCifsPerFrame = 4;
+// Clauses 5.1 and 13.
 constexpr int kCuBits = 64;
 constexpr int kCapacityUnits = 864;
 constexpr int kCifBits = kCapacityUnits * kCuBits;
-constexpr int kFicBits = 2304;
-constexpr int kFicBytes = 96;
-constexpr int kSymbolBits = 2 * kCarriers;
+
+// Clause 14.2, table 38: durations in samples of 1/2048000 s; clause 5.1: how FIC and CIFs fill a transmission frame.
+struct Mode {
+    int id;          // 1 to 4
+    int carriers;    // K
+    int useful;      // TU
+    int guard;       // TS - TU
+    int null;        // TNULL
+    int symbols;     // L, without the null symbol
+    int cifs;        // CIFs of a transmission frame
+    int fic_bits;    // coded FIC bits that go with one CIF
+    int fic_bytes;   // FIB bytes that go with one CIF
+    int symbol() const { return useful + guard; }
+    int frame() const { return null + symbols * symbol(); }
+    int symbol_bits() const { return 2 * carriers; }
+    //: Samples the Fourier window starts before the end of the guard interval.
+    int early() const { return guard * 40 / 504; }
+};
+
+inline constexpr Mode kModes[4] = {{1, 1536, 2048, 504, 2656, 76, 4, 2304, 96},
+                                   {2, 384, 512, 126, 664, 76, 1, 2304, 96},
+                                   {3, 192, 256, 63, 345, 153, 1, 3072, 128},
+                                   {4, 768, 1024, 252, 1328, 76, 2, 2304, 96}};
+
+// Any number that is not 1 to 4 gives mode I.
+inline const Mode& mode_of(int id) { return kModes[id >= 1 && id <= 4 ? id - 1 : 0]; }
 
 // The CRC of the FIBs and of ETI: x^16 + x^12 + x^5 + 1, preset to ones, inverted.
 inline std::uint16_t crc16(const std::uint8_t* data, std::size_t size) {
@@ -83,7 +98,10 @@ struct Profile {
     }
 };
 
-inline Profile fic_profile() { return Profile{{21, 3, 0, 0}, {16, 15, 0, 0}}; }  // clause 11.2.1, mode I
+// Clause 11.2: 3 FIBs for each CIF in modes I, II and IV, 4 in mode III.
+inline Profile fic_profile(const Mode& mode = mode_of(1)) {
+    return Profile{{mode.id == 3 ? 29 : 21, 3, 0, 0}, {16, 15, 0, 0}};
+}
 
 // Clause 11.3.2, equal protection: option 0 is set A (n = kbit/s / 8), option 1 is set B (n = kbit/s / 32); level 0..3.
 inline bool eep_profile(int option, int level, int n, Profile& out) {
@@ -176,30 +194,44 @@ inline constexpr UepEntry kUep[64] = {
     {384, 1, 416, {12, 28, 245, 3}, {24, 20, 14, 23}},
 };
 
-// Clause 14.6, mode I: QPSK symbol n -> carrier k (-768..768 without 0).
-inline std::array<int, kCarriers> frequency_interleaver() {
-    std::array<int, kCarriers> out{};
-    int value = 0, n = 0;
-    for (int i = 0; i < kUseful; ++i) {
-        if (value >= 256 && value <= 1792 && value != 1024) out[static_cast<std::size_t>(n++)] = value - 1024;
-        value = (13 * value + 511) % kUseful;
+// Clause 14.6: QPSK symbol n -> carrier k (-K/2..K/2 without 0).
+inline std::vector<int> frequency_interleaver(const Mode& mode = mode_of(1)) {
+    const int size = mode.useful;
+    std::vector<int> out;
+    out.reserve(static_cast<std::size_t>(mode.carriers));
+    int value = 0;
+    for (int i = 0; i < size; ++i) {
+        if (value >= size / 8 && value <= size - size / 8 && value != size / 2) out.push_back(value - size / 2);
+        value = (13 * value + size / 4 - 1) % size;
     }
     return out;
 }
 
-// Clause 14.3.2: phase of the phase reference symbol in quarters of a turn, for carrier k at index k + 768 (k = 0 unused).
-inline std::array<int, kCarriers + 1> phase_reference() {
+// Clause 14.3.2: phase of the phase reference symbol in quarters of a turn, for carrier k at index k + K/2 (k = 0 unused).
+inline std::vector<int> phase_reference(const Mode& mode = mode_of(1)) {
     static constexpr int h[4][16] = {{0, 2, 0, 0, 0, 0, 1, 1, 2, 0, 0, 0, 2, 2, 1, 1},
                                      {0, 3, 2, 3, 0, 1, 3, 0, 2, 1, 2, 3, 2, 3, 3, 0},
                                      {0, 0, 0, 2, 0, 2, 1, 3, 2, 2, 0, 2, 2, 0, 1, 3},
                                      {0, 1, 2, 1, 0, 3, 3, 2, 2, 3, 2, 1, 2, 1, 3, 2}};
-    static constexpr int n[48] = {1, 2, 0, 1, 3, 2, 2, 3, 2, 1, 2, 3, 1, 2, 3, 3, 2, 2, 2, 1, 1, 3, 1, 2,
-                                  3, 1, 1, 1, 2, 2, 1, 0, 2, 2, 3, 3, 0, 2, 1, 3, 3, 3, 3, 0, 3, 0, 1, 1};
-    std::array<int, kCarriers + 1> out{};
-    for (int block = 0; block < 48; ++block) {
-        const int first = block < 24 ? -768 + 32 * block : 1 + 32 * (block - 24);
-        const int row = block < 24 ? block % 4 : (4 - block % 4) % 4;
-        for (int j = 0; j < 32; ++j) out[static_cast<std::size_t>(first + j + 768)] = (h[row][j % 16] + n[block]) % 4;
+    // Tables 39 to 42: the row i and the number n of each group of 32 carriers, in rising k.
+    static constexpr int i1[48] = {0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3,
+                                   0, 3, 2, 1, 0, 3, 2, 1, 0, 3, 2, 1, 0, 3, 2, 1, 0, 3, 2, 1, 0, 3, 2, 1};
+    static constexpr int n1[48] = {1, 2, 0, 1, 3, 2, 2, 3, 2, 1, 2, 3, 1, 2, 3, 3, 2, 2, 2, 1, 1, 3, 1, 2,
+                                   3, 1, 1, 1, 2, 2, 1, 0, 2, 2, 3, 3, 0, 2, 1, 3, 3, 3, 3, 0, 3, 0, 1, 1};
+    static constexpr int i2[12] = {0, 1, 2, 3, 0, 1, 2, 1, 0, 3, 2, 1};
+    static constexpr int n2[12] = {2, 3, 2, 2, 1, 2, 0, 2, 2, 1, 0, 3};
+    static constexpr int i3[6] = {0, 1, 2, 3, 2, 1};
+    static constexpr int n3[6] = {2, 3, 0, 2, 2, 2};
+    static constexpr int i4[24] = {0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 3, 2, 1, 0, 3, 2, 1, 0, 3, 2, 1};
+    static constexpr int n4[24] = {0, 1, 1, 2, 2, 2, 0, 3, 3, 1, 3, 2, 0, 1, 0, 2, 0, 1, 2, 2, 2, 1, 3, 0};
+    const int* rows = mode.id == 2 ? i2 : mode.id == 3 ? i3 : mode.id == 4 ? i4 : i1;
+    const int* numbers = mode.id == 2 ? n2 : mode.id == 3 ? n3 : mode.id == 4 ? n4 : n1;
+    const int half = mode.carriers / 2, blocks = mode.carriers / 32;
+    std::vector<int> out(static_cast<std::size_t>(mode.carriers + 1), 0);
+    for (int block = 0; block < blocks; ++block) {
+        const int first = block < blocks / 2 ? -half + 32 * block : 1 + 32 * (block - blocks / 2);
+        for (int j = 0; j < 32; ++j)
+            out[static_cast<std::size_t>(first + j + half)] = (h[rows[block]][j % 16] + numbers[block]) % 4;
     }
     return out;
 }
