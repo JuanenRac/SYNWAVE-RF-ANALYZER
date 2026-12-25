@@ -144,6 +144,8 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(sorted(rds), ["af_hz", "block_error_rate", "ct", "enabled", "groups_per_second", "ms", "pi", "ps",
                                        "pty", "rt", "ta", "tp"])
         self.assertEqual((rds["pi"], rds["enabled"]), ("F201", None))
+        self.assertEqual(mpx["power_dbr"], fm["bs412"]["power_dbr"])
+        self.assertEqual(mpx["deviation_peak_hz"], fm["peak_deviation_hz"])
         self.assertEqual(sorted(mpx["spectrum"]), ["level_db", "start_hz", "step_hz"])
         self.assertTrue(all(-200.0 <= v <= 40.0 for v in mpx["spectrum"]["level_db"]))
         blocks.clear()

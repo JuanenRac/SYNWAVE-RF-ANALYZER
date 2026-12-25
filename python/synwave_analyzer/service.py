@@ -62,7 +62,7 @@ LiveMaker = Callable[[int], LiveDemodulator]
 #: The widths (sample rates of the receiver) a client may ask for.
 TUNING_SPANS_HZ = (1_024_000, 1_536_000, 2_048_000, 2_400_000)
 #: Parts of a report that a client may switch on and off.
-FEATURES = (*DAB_FEATURES, "fm_mask")
+FEATURES = (*DAB_FEATURES, "fm_figures", "fm_mask")
 #: The same for the other receivers.
 DEVICE_SPANS_HZ = {
     "hackrf": (2_048_000, 2_400_000, 4_096_000, 8_000_000),
@@ -191,6 +191,9 @@ class Analyzer:
             raise MeasureError("the frequency to look at is outside the recording")
         if not BAND_HZ[0] <= config.frequency_hz <= BAND_HZ[1]:
             fm = {"status": "not_an_fm_frequency"}
+        elif not self.features["fm_figures"]:
+            fm = {"status": "off"}
+            self.station, self.mpx_power = RdsData(), MpxPowerWindow()
         else:
             fm = fm_report(block.samples, block.sample_rate_hz, offset, block.simulated, self.station, config.audio_deemphasis_us,
                            self.features["fm_mask"])
@@ -198,6 +201,9 @@ class Analyzer:
             self.station, self.mpx_power = RdsData(), MpxPowerWindow()
         elif fm["status"] == "ok":
             fm["bs412"] = self.mpx_power.add(fm["duration_s"], fm["mpx_power_dbr"])
+            # The telemetry gives the power over the window of BS.412, as the generator does, not that of one block.
+            power = fm["bs412"]["power_dbr"]
+            fm["telemetry"]["mpx"]["power_dbr"] = power if power is not None and -60.0 <= power <= 30.0 else None
         if DAB_BAND_HZ[0] <= config.frequency_hz <= DAB_BAND_HZ[1]:
             dab = {"simulated": block.simulated, **dab_report(block.samples, block.sample_rate_hz, offset, features=self.features)}
         else:

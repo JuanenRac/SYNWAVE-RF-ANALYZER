@@ -69,6 +69,8 @@ class ReceiverConfig:
     dab_impulse_response: bool = True
     dab_mask: bool = True
     dab_mask_trace: bool = True
+    #: The FM figures, composite spectrum and RDS of a report; off, `fm` says so and nothing is demodulated.
+    fm_figures: bool = True
     fm_mask: bool = True
     #: Whether a client may put SIMULATED faults in the synthetic signal; never anything on a received one.
     simulation_faults: bool = True
