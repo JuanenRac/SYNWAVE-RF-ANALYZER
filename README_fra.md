@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technologies | C++20, Python 3.11+ |
 | Cible | Linux sur le module de calcul |
 | Licence | GPL-3.0-or-later |
-| Tests | 182 (`ctest`, `unittest`) |
+| Tests | 196 (`ctest`, `unittest`) |
 
 ## 📡 De quoi il s'agit
 
@@ -65,7 +65,7 @@ Les résultats parviennent au serveur avec leur qualité. Mesurer n'autorise jam
 
 Un modèle de mesure sur des échantillons synthétiques, en Python et en C++ avec les mêmes étapes : spectre avec fenêtre de Hann, niveau, fréquence, harmoniques avec distorsion totale et densité de bruit, chaque valeur avec son incertitude déclarée. Un générateur synthétique à graine et une source de bruit portable font qu'une graine donne le même bloc dans les deux langages, et un test de parité vérifie qu'ils concordent. Les paramètres sont dans un fichier de configuration. Avec des tests. En Python, il démodule aussi la FM et mesure le composite sur des échantillons synthétiques. Il écrit aussi des multiplex DAB dans des fichiers IQ (rien n'est émis) et les mesure : synchronisation, occupation, masque de spectre, MER et FIC. Un démodulateur en C++ retransforme un enregistrement DAB en ETI(NI), essayé uniquement sur des fichiers synthétiques. Les mesures utilisent NumPy. L'analyseur liste aussi les signaux qui dépassent du bruit avec un rapport signal sur bruit estimé, conserve les traces de maxima et de moyenne, donne la réponse impulsionnelle et la constellation DAB, balaie une bande plus large que ce que le récepteur voit à la fois et écrit des journaux CSV ; essayé uniquement avec des signaux synthétiques, avec des niveaux relatifs et non étalonnés.
 
-Il mesure aussi la distorsion d'une tonalité d'essai, le gabarit d'émission FM de la FCC 47 CFR 73.317 et la puissance des canaux adjacents, et propose des marqueurs, des noms de bande, un balayage par HTTP et un historique du spectre sur de longues durées. La réception avec HackRF, Airspy ou SoapySDR est facultative et n'a jamais été essayée avec un appareil réel.
+Il mesure aussi la distorsion d'une tonalité d'essai, le gabarit d'émission FM de la FCC 47 CFR 73.317 et la puissance des canaux adjacents, et propose des marqueurs, des noms de bande, un balayage par HTTP et un historique du spectre sur de longues durées. La réception avec HackRF, Airspy ou SoapySDR est facultative et n'a jamais été essayée avec un appareil réel. Il identifie aussi les émetteurs d'un enregistrement DAB (TII) et accepte des défauts simulés sur son signal synthétique.
 
 ## 📊 État du projet
 
