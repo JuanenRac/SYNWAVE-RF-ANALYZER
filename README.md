@@ -67,6 +67,8 @@ A measurement model on synthetic samples, in Python and in C++ with the same ste
 
 It also measures the distortion of a test tone, the FM emission mask of FCC 47 CFR 73.317 and the power of the adjacent channels, and has markers, band names, a sweep over HTTP and a spectrum history over long periods. Reception with HackRF, Airspy or SoapySDR is optional and has never been tried with a real device. It also identifies the transmitters of a DAB recording (TII) and takes simulated faults on its synthetic signal.
 
+Levels can be made absolute with a calibration against a reference that you provide: an assistant (`calibrate`, or the HTTP API) measures the offset to dBm and the frequency error of the receiver and keeps them in profiles for each antenna and attenuator. It is off as it comes; without a profile that holds, levels stay relative. Tried on synthetic captures only. See `docs/CALIBRATION.md`.
+
 ## 📊 Project status
 
 | Item | State |
