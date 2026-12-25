@@ -82,6 +82,24 @@ class ReceiverConfig:
     calibration: bool = False
     #: File of the calibration profiles; empty for ~/.synwave/analyzer_calibration.json.
     calibration_file: str = ""
+    #: Occupancy (ITU-R SM.443) and mask of ITU-R SM.1268 of the FM station tuned; off as it comes.
+    fm_itu: bool = False
+    #: History of deviation and MPX power of the FM station tuned; off as it comes.
+    fm_history: bool = False
+    #: Length of each line of that history.
+    fm_history_interval_s: float = 60.0
+    #: Folder where it is kept, one file for each day; empty keeps it in memory only.
+    fm_history_dir: str = ""
+    #: Days of that history kept on disk; 0 keeps everything.
+    fm_history_days: int = 0
+    #: Whether the service runs measurement campaigns while their file says nothing; off as it comes.
+    campaigns: bool = False
+    #: File of the campaigns; empty for ~/.synwave/analyzer_campaigns.json.
+    campaign_file: str = ""
+    #: Folder of the runs; empty for ~/.synwave/analyzer_campaigns.
+    campaign_dir: str = ""
+    #: Runs kept of each campaign; 0 keeps everything.
+    campaign_keep_runs: int = 0
     #: Transmission mode of the live demodulation, 1 to 4.
     iq2eti_mode: int = 1
     #: The demodulator program built from this repository (`synwave-iq2eti`), and first arguments.
@@ -121,6 +139,9 @@ class ReceiverConfig:
         need(self.token_sha256 == "" or re.fullmatch(r"[0-9a-f]{64}", self.token_sha256) is not None, "token_sha256")
         need(bool(self.rtl_sdr_command), "rtl_sdr_command")
         need(self.iq2eti_mode in (1, 2, 3, 4), "iq2eti_mode")
+        need(1 <= self.fm_history_interval_s <= 3600, "fm_history_interval_s")
+        need(self.fm_history_days >= 0, "fm_history_days")
+        need(self.campaign_keep_runs >= 0, "campaign_keep_runs")
         need(bool(self.iq2eti_command), "iq2eti_command")
         need(3 <= self.detect_threshold_db <= 60, "detect_threshold_db")
         need(0 <= self.detect_min_width_hz <= 1_000_000, "detect_min_width_hz")

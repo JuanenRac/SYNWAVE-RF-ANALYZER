@@ -83,7 +83,7 @@ def telemetry(figures: dict, spectrum: dict | None, rds: dict) -> dict:
 
 
 def fm_report(samples: list[complex], sample_rate_hz: float, offset_hz: float, simulated: bool | None, station: RdsData,
-              deemphasis_us: float = 50.0, with_mask: bool = True) -> dict:
+              deemphasis_us: float = 50.0, with_mask: bool = True, keep: dict | None = None) -> dict:
     """{"status": "ok", ...} or the reason why there is nothing to read. `station` keeps the RDS read between blocks."""
     if sample_rate_hz < MIN_SAMPLE_RATE_HZ:
         return {"status": "sample_rate_too_low"}
@@ -99,6 +99,8 @@ def fm_report(samples: list[complex], sample_rate_hz: float, offset_hz: float, s
     figures = analyse(channel, rate, simulated=simulated)
     frequency = demodulate(channel, rate)
     mpx = [f - figures.carrier_offset_hz for f in frequency]
+    if keep is not None:
+        keep.update(mpx=mpx, rate=rate)
     bits = recover_bits(mpx, rate)
     groups = find_groups(bits)
     for group in groups:

@@ -8,6 +8,8 @@
 A client can switch parts of the report (and, on the synthetic signal only, put simulated faults in it) with
 `POST .../options`, change where the receiver listens (frequency, width, gain) with `POST .../tuning`, set the markers with
 `POST .../markers` and ask for a sweep of a wide band with `POST .../sweep`; all of it is reception, nothing here can transmit.
+`.../fm/history` gives the deviation and MPX history (fm_itu.py) and `.../campaigns` the measurement campaigns
+(campaigns.py): their list, runs, reports in CSV or PDF and the comparison of two. Both are off until switched on.
 `.../calibration` is the assistant of the calibration and its switch: with a profile that holds, the answers carry dBm beside
 dBFS (see calibration.py and docs/CALIBRATION.md).
 `POST .../iq2eti` switches a live demodulation to ETI on and off (on the simulated input only; off at the start unless the
@@ -30,16 +32,18 @@ from collections.abc import Callable
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import numpy as np
 
-from . import __version__, bands, calibration, logbook
+from . import __version__, bands, calibration, campaigns, logbook, reports
 from . import sweep as sweeping
 from .config import ConfigError
 from .dab.live import LiveDemodulator
 from .dab.receiver import FEATURES as DAB_FEATURES
 from .dab.receiver import analyse as dab_report
 from .fm import MpxPowerWindow
+from .fm_itu import FmMonitor
 from .fm_report import BAND_HZ, fm_report
 from .iq import IqBlock
 from .measure import MeasureError
@@ -62,7 +66,7 @@ LiveMaker = Callable[[int], LiveDemodulator]
 #: The widths (sample rates of the receiver) a client may ask for.
 TUNING_SPANS_HZ = (1_024_000, 1_536_000, 2_048_000, 2_400_000)
 #: Parts of a report that a client may switch on and off.
-FEATURES = (*DAB_FEATURES, "fm_figures", "fm_mask")
+FEATURES = (*DAB_FEATURES, "fm_figures", "fm_mask", "fm_itu", "fm_history")
 #: The same for the other receivers.
 DEVICE_SPANS_HZ = {
     "hackrf": (2_048_000, 2_400_000, 4_096_000, 8_000_000),
@@ -75,6 +79,7 @@ SWEEP_LEVELS_MAX = 4096
 SweepCapture = Callable[[ReceiverConfig, float], IqBlock]
 TUNING_KEYS = ("frequency_hz", "sample_rate_hz", "gain_db")
 TUNING_BODY_MAX = 1024
+CAMPAIGN_BODY_MAX = 65536
 DAB_CHANNEL_HZ = 1_536_000
 FM_CHANNEL_HZ = 200_000
 FM_TUNE_OFFSET_HZ = 250_000
@@ -128,7 +133,7 @@ class Analyzer:
     def __init__(self, config: ReceiverConfig, source: Source, clock: Callable[[], float] = time.time,
                  tuner: Tuner | None = None, sweeper: SweepCapture | None = None, scene: Scene | None = None,
                  live: LiveMaker | None = None, calibrator: calibration.Calibration | None = None,
-                 recording: bool = False) -> None:
+                 recording: bool = False, store: campaigns.Store | None = None) -> None:
         self.config = config
         #: Off and in memory unless a file is given.
         self.calibrator = calibrator or calibration.Calibration(None, config.calibration)
@@ -180,9 +185,20 @@ class Analyzer:
         self.sweeper = sweeper
         self.sweep_wanted: tuple[float, float] | None = None
         self.sweep_answer: dict = {"status": "idle"}
+        #: Accumulates the ITU measurements and the history of the station tuned.
+        self.fm_monitor = FmMonitor(config.fm_history_interval_s, config.fm_history_dir, config.fm_history_days)
+        #: Composite of the block processed last. Only the acquisition thread touches it.
+        self.composite: dict = {}
+        #: Off and in memory unless files are given.
+        self.store = store or campaigns.Store(enabled=config.campaigns, keep_runs=config.campaign_keep_runs)
+        #: Held around the store and the run under way.
+        self.campaign_lock = threading.RLock()
+        self.job: campaigns.Job | None = None
+        self.campaign_error: str | None = None
 
     def process(self, block: IqBlock) -> dict:
         config = self.config
+        self.composite = {}
         spectrum = power_spectrum(block.samples, block.sample_rate_hz, config.fft_size, config.averages)
         center = block.center_hz
         # Without a known centre frequency the channel is the one at the middle of the recording.
@@ -196,7 +212,7 @@ class Analyzer:
             self.station, self.mpx_power = RdsData(), MpxPowerWindow()
         else:
             fm = fm_report(block.samples, block.sample_rate_hz, offset, block.simulated, self.station, config.audio_deemphasis_us,
-                           self.features["fm_mask"])
+                           self.features["fm_mask"], self.composite)
         if fm["status"] == "no_carrier":
             self.station, self.mpx_power = RdsData(), MpxPowerWindow()
         elif fm["status"] == "ok":
@@ -234,6 +250,7 @@ class Analyzer:
         """One block: True when it was measured."""
         self._take_tuning()
         self._run_sweep()
+        self._run_campaign()
         started = self.clock()
         try:
             block = self.source()
@@ -244,6 +261,7 @@ class Analyzer:
                     self.error = str(error)
             self._write_log(None, str(error))
             return False
+        self._measure_fm(block, result)
         power = np.asarray(self.last_power)
         key = (result["center_hz"], result["sample_rate_hz"], len(power), result["origin"])
         with self.lock:
@@ -270,6 +288,148 @@ class Analyzer:
         self._write_log(result, None)
         self._write_history(result)
         return True
+
+    def _measure_fm(self, block: IqBlock, result: dict) -> None:
+        """The ITU measurements and the history of one block, when switched on and there is a station."""
+        fm = result["fm"]
+        if fm["status"] != "ok" or not (self.features["fm_itu"] or self.features["fm_history"]):
+            return
+        offset = 0.0 if result["center_hz"] is None else result["frequency_hz"] - result["center_hz"]
+        try:
+            if self.features["fm_itu"]:
+                fm["itu"] = self.fm_monitor.spectrum(block.samples, block.sample_rate_hz, offset + fm["carrier_offset_hz"])
+            if self.composite:
+                meta = {"frequency_hz": None if result["frequency_hz"] is None else round(result["frequency_hz"]),
+                        "origin": result["origin"], "simulated": result["simulated"]}
+                self.fm_monitor.add(self.clock(), self.composite["mpx"], self.composite["rate"], fm, fm.get("bs412"), meta)
+        except OSError as failure:
+            with self.lock:
+                self.error = f"the FM history cannot be written: {failure.strerror}"
+        except ValueError:
+            return
+
+    def _config_at(self, frequency_hz: int) -> ReceiverConfig:
+        with self.lock:
+            config = self.pending or self.config
+        return retuned(config, {"frequency_hz": frequency_hz})
+
+    def _measure_point(self, scratch: list) -> Callable[[ReceiverConfig, IqBlock, int], tuple[dict, str | None]]:
+        def measure(config: ReceiverConfig, block: IqBlock, number: int) -> tuple[dict, str | None]:
+            # Its own analyzer, so that the RDS and the MPX window of the live station are not touched.
+            if number == 0 or not scratch:
+                scratch[:] = [Analyzer(config, lambda: block)]
+                scratch[0].features.update(self.features, fm_itu=False, fm_history=False)
+            result = scratch[0].process(block)
+            status = self.calibrator.status(calibration.conditions_of(config, block.origin, self.recording))
+            if result["overload"]:
+                status = {**status, "level_applied": False, "level_offset_db": None}
+            applied = calibration.apply(result, status, self.calibrator.level_span())
+            return applied, status["profile"] if applied["channel"].get("power_dbm") is not None else None
+
+        return measure
+
+    def start_campaign(self, name: object) -> None:
+        with self.campaign_lock:
+            if self.tuner is None:
+                raise NotTunable("there is nothing to tune: no campaigns")
+            if not self.store.switch:
+                raise NotTunable("campaigns are switched off")
+            if self.job is not None:
+                raise NotTunable("a campaign is already running")
+            campaign = self.store.get(name)
+            now = self.clock()
+            self.job = campaigns.Job(campaign, self.store.new_id(campaign["name"], now), now)
+        self.wake.set()
+
+    def _run_campaign(self) -> None:
+        """One point of the run under way, or the start of a scheduled one."""
+        with self.campaign_lock:
+            if self.job is None and self.tuner is not None and self.store.switch:
+                now = self.clock()
+                for campaign in list(self.store.campaigns.values()):
+                    if campaign["enabled"] and campaign["schedule"] and campaigns.is_due(
+                            campaign, self.store.last_started(campaign["name"]), now):
+                        self.start_campaign(campaign["name"])
+                        break
+            job = self.job
+        if job is None:
+            return
+        tuner = self.tuner
+        # Measuring takes time: the lock is not held, so that the answers go on.
+        job.step(self._config_at, lambda config: tuner(config)(), self._measure_point([]))
+        with self.campaign_lock:
+            if self.job is job and job.done:
+                self._end_campaign()
+        if self.job is not None:
+            self.wake.set()
+
+    def _end_campaign(self) -> None:
+        job, self.job = self.job, None
+        if job is None:
+            return
+        try:
+            self.store.keep_run(job.finish(self.clock()))
+            self.campaign_error = None
+        except OSError as failure:
+            self.campaign_error = f"the run cannot be written: {failure.strerror}"
+
+    def set_campaigns(self, body: object) -> dict:
+        """The switch, the campaigns, starting and cancelling a run. Reception only."""
+        keys = {"enable": {"enabled"}, "save": {"campaign"}, "delete": {"name"}, "run": {"name"}, "cancel": set(),
+                "delete_run": {"run"}}
+        action = body.get("action") if isinstance(body, dict) else None
+        if not isinstance(action, str) or action not in keys:
+            raise ConfigError(f"action is one of {', '.join(keys)}")
+        given = {k: v for k, v in body.items() if k != "action"}
+        if set(given) - keys[action]:
+            raise ConfigError(f"{action} takes only {', '.join(sorted(keys[action])) or 'no other key'}")
+        if action == "run":
+            self.start_campaign(given.get("name"))
+        else:
+            with self.campaign_lock:
+                if action == "enable":
+                    self.store.set_enabled(given.get("enabled"))
+                    if not self.store.switch:
+                        self._end_campaign()
+                elif action == "save":
+                    self.store.save(given.get("campaign"))
+                elif action == "delete":
+                    self.store.delete(given.get("name"))
+                elif action == "delete_run":
+                    self.store.delete_run(given.get("run"))
+                else:
+                    self._end_campaign()
+        return self.campaigns_document()
+
+    def campaigns_document(self) -> dict:
+        with self.campaign_lock:
+            job = self.job
+            running = None if job is None else {"campaign": job.campaign["name"], "run": job.run["id"], "done": job.index,
+                                                "points": len(job.campaign["frequencies"])}
+            return {"enabled": self.store.switch, "available": self.tuner is not None, "running": running,
+                    "error": self.campaign_error or self.store.error, "campaigns": list(self.store.campaigns.values()),
+                    "runs": self.store.summaries()}
+
+    def download(self, path: str, query: str) -> tuple[str, bytes] | dict | None:
+        """A run, its report or the comparison of two: a document, or (content type, bytes) for CSV and PDF."""
+        asked = dict(parse_qsl(query))
+        form, language = asked.get("format", "json"), asked.get("lang", "en")
+        if form not in ("json", "csv", "pdf") or language not in reports.LANGUAGES:
+            raise ConfigError("format is json, csv or pdf and lang one of " + ", ".join(reports.LANGUAGES))
+        with self.campaign_lock:
+            if path == API + "/campaigns/run":
+                document = self.store.load_run(asked.get("id"))
+                as_csv, as_pdf = reports.run_csv, reports.run_pdf
+            elif path == API + "/campaigns/compare":
+                document = campaigns.compare(self.store.load_run(asked.get("a")), self.store.load_run(asked.get("b")))
+                as_csv, as_pdf = reports.compare_csv, reports.compare_pdf
+            else:
+                return None
+        if form == "csv":
+            return "text/csv; charset=utf-8", as_csv(document).encode("utf-8")
+        if form == "pdf":
+            return "application/pdf", as_pdf(document, language)
+        return document
 
     def _write_history(self, result: dict) -> None:
         if self.history is None:
@@ -389,6 +549,8 @@ class Analyzer:
                 raise NotTunable("there is no synthetic signal to put a fault in")
             if fault not in FAULTS:
                 raise ConfigError(f"simulation_fault is one of {', '.join(FAULTS)}")
+        if features.get("fm_history") is False or features.get("fm_itu") is False:
+            self.fm_monitor.reset()
         with self.lock:
             self.features.update(features)
             if fault is not None and fault != self.scene.fault:
@@ -489,6 +651,7 @@ class Analyzer:
         self.config, self.source = config, self.tuner(config)
         self.station, self.mpx_power = RdsData(), MpxPowerWindow()
         self.tracker = SignalTracker()
+        self.fm_monitor.reset()
         with self.lock:
             self.trace_key = ()
 
@@ -547,6 +710,12 @@ class Analyzer:
 
     def answer(self, path: str) -> dict | None:
         """The document of a path, or None when there is no such path."""
+        if path == API + "/campaigns":
+            # Outside the lock of the blocks: it reads the files of the runs.
+            listing = self.campaigns_document()
+            with self.lock:
+                head = self._header()
+            return {**head, "receive_only": True, "campaigns": listing}
         with self.lock:
             head = self._header()
             latest = None if self.latest is None else calibration.apply(self.latest, head["calibration"],
@@ -570,6 +739,8 @@ class Analyzer:
                 return {**head, "sweep": self.sweep_answer}
             if path == API + "/fm":
                 return {**head, "fm": None if latest is None else latest["fm"]}
+            if path == API + "/fm/history":
+                return {**head, "fm_history": {"enabled": self.features["fm_history"], **self.fm_monitor.document()}}
             if path == API + "/dab":
                 return {**head, "dab": None if latest is None else latest["dab"]}
             if path == API + "/calibration":
@@ -604,23 +775,36 @@ def make_server(analyzer: Analyzer) -> ThreadingHTTPServer:
         timeout = 10
 
         def reply(self, status: int, body: dict) -> None:
-            data = json.dumps(body, allow_nan=False).encode("utf-8")
+            self.send_bytes(status, "application/json", json.dumps(body, allow_nan=False).encode("utf-8"))
+
+        def send_bytes(self, status: int, content_type: str, data: bytes) -> None:
             self.send_response(status)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
 
         def do_GET(self) -> None:  # noqa: N802 - name required by http.server
-            path = self.path.split("?", 1)[0]
+            path, _, query = self.path.partition("?")
             if config.token_sha256 and path != "/api/health":
                 token = self.headers.get("Authorization", "").removeprefix("Bearer ")
                 digest = hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
                 if not hmac.compare_digest(digest, config.token_sha256):
                     self.reply(401, {"error": "unauthorized"})
                     return
-            body = analyzer.answer(path)
+            if path.startswith(API + "/campaigns/"):
+                try:
+                    found = analyzer.download(path, query)
+                except (ConfigError, ValueError) as error:
+                    self.reply(400, {"error": "invalid", "message": str(error)})
+                    return
+                if isinstance(found, tuple):
+                    self.send_bytes(200, *found)
+                    return
+                body = found
+            else:
+                body = analyzer.answer(path)
             self.reply(404 if body is None else 200, {"error": "not_found"} if body is None else body)
 
         def do_POST(self) -> None:  # noqa: N802 - name required by http.server
@@ -635,7 +819,8 @@ def make_server(analyzer: Analyzer) -> ThreadingHTTPServer:
                 self.reply(403, {"error": "forbidden"})
                 return
             action = {API + "/tuning": "tuning", API + "/markers": "markers", API + "/sweep": "sweep",
-                      API + "/options": "options", API + "/iq2eti": "iq2eti", API + "/calibration": "calibration"}.get(self.path)
+                      API + "/options": "options", API + "/iq2eti": "iq2eti", API + "/calibration": "calibration",
+                      API + "/campaigns": "campaigns", API + "/fm/history": "fm_history"}.get(self.path)
             if action is None:
                 self.reply(404, {"error": "not_found"})
                 return
@@ -644,7 +829,7 @@ def make_server(analyzer: Analyzer) -> ThreadingHTTPServer:
                 self.reply(415, {"error": "unsupported_media_type"})
                 return
             length = self.headers.get("Content-Length", "")
-            if not (length.isascii() and length.isdigit()) or int(length) > TUNING_BODY_MAX:
+            if not (length.isascii() and length.isdigit()) or int(length) > (CAMPAIGN_BODY_MAX if action == "campaigns" else TUNING_BODY_MAX):
                 self.reply(413, {"error": "too_large"})
                 return
             try:
@@ -655,6 +840,13 @@ def make_server(analyzer: Analyzer) -> ThreadingHTTPServer:
                     done = {"options": analyzer.set_options(asked)}
                 elif action == "calibration":
                     done = {"calibration_profiles": analyzer.set_calibration(asked)}
+                elif action == "campaigns":
+                    done = {"campaigns": analyzer.set_campaigns(asked)}
+                elif action == "fm_history":
+                    if asked != {"action": "reset"}:
+                        raise ConfigError("action is reset")
+                    analyzer.fm_monitor.reset(history=True)
+                    done = {"fm_history": analyzer.fm_monitor.document()}
                 elif action == "iq2eti":
                     done = {"iq2eti": analyzer.set_live(asked)}
                 elif action == "markers":
@@ -664,7 +856,7 @@ def make_server(analyzer: Analyzer) -> ThreadingHTTPServer:
             except MeasureError as error:
                 self.reply(409, {"error": "not_measured", "message": str(error)})
             except OSError as error:
-                self.reply(500, {"error": "not_saved", "message": f"the calibration cannot be written: {error.strerror}"})
+                self.reply(500, {"error": "not_saved", "message": f"the file cannot be written: {error.strerror}"})
             except NotTunable as error:
                 self.reply(409, {"error": "not_tunable", "message": str(error)})
             except (ConfigError, ValueError, RecursionError) as error:

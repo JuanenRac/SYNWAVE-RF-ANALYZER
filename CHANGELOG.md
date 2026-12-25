@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Measurement campaigns (`campaigns.py`): a route of frequencies or a range, by hand or on a schedule (every so many minutes, or daily at UTC times), one record for each run, reports in CSV and PDF (PDF in eight languages) and the comparison of two runs; command `campaign` and `/api/v1/analyzer/campaigns`. Off as it comes. Tried on synthetic signals only. See `docs/CAMPAIGNS.md`.
+- FM occupancy (99 % bandwidth, ITU-R SM.443) and the spectrum mask of ITU-R SM.1268 Annex 1 (`fm_itu`), and the history of deviation and MPX power with the statistics of its Annex 2 (`fm_history`, `GET /api/v1/analyzer/fm/history`). Both off as they come; an indication, never a certification. Tried on synthetic signals only.
 - The FM telemetry gives `mpx.power_dbr` over the window of ITU-R BS.412 (up to 60 s of measured blocks) instead of one block, so that it can be compared with what SYNWAVE-BROADCAST generates under the same names. Tried on synthetic samples only.
 - The FM figures of a report can be switched off (`fm_figures`, on as it comes).
 

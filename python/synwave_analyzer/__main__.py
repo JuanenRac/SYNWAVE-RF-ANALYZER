@@ -14,6 +14,10 @@
     python -m synwave_analyzer calibrate --rtl | --synthetic [--lang es]   # assistant: level and frequency references
     python -m synwave_analyzer calibration list | enable | disable | select NAME | delete NAME
     python -m synwave_analyzer sweep band.csv --start 87.5e6 --stop 108e6 --rtl | --synthetic
+    python -m synwave_analyzer campaign list | save plan.json | delete NAME | enable | disable | runs
+    python -m synwave_analyzer campaign run NAME --rtl | --synthetic
+    python -m synwave_analyzer campaign report RUN --out report.pdf [--lang es]
+    python -m synwave_analyzer campaign compare RUN_A RUN_B --out changes.csv
     python -m synwave_analyzer dab-synth dab.cu8 [--eti multiplex.eti]   # a DAB file, nothing is transmitted
     python -m synwave_analyzer dab-live out.eti --synthetic | --rtl [--mode 1] [--seconds 5]   # live IQ to ETI
 """
@@ -26,7 +30,7 @@ import threading
 from dataclasses import replace
 from pathlib import Path
 
-from . import calibration, iq, receiver, sources, survey, wizard
+from . import calibration, campaigns, iq, receiver, reports, sources, survey, wizard
 from . import sweep as sweeping
 from .config import ConfigError
 from .dab import eti, modulator, pattern, tables
@@ -136,6 +140,73 @@ def dab_live(args: argparse.Namespace, config: receiver.ReceiverConfig, frequenc
     return 0 if status["eti_frames"] and status["state"] != "error" else 1
 
 
+def campaign_store(config: receiver.ReceiverConfig) -> campaigns.Store:
+    return campaigns.Store(config.campaign_file or campaigns.default_file(), config.campaign_dir or campaigns.default_directory(),
+                           config.campaigns, config.campaign_keep_runs)
+
+
+def write_report(document: dict, out: str, language: str, as_csv, as_pdf) -> None:
+    if out.lower().endswith(".pdf"):
+        Path(out).write_bytes(as_pdf(document, language))
+    elif out.lower().endswith(".csv"):
+        Path(out).write_text(as_csv(document), encoding="utf-8", newline="")
+    else:
+        raise MeasureError("--out ends in .csv or .pdf")
+
+
+def campaign_command(args: argparse.Namespace, config: receiver.ReceiverConfig, device: str | None, store_of: str) -> int:
+    store = campaign_store(config)
+    wanted = {"save": 1, "delete": 1, "run": 1, "report": 1, "compare": 2}.get(args.action, 0)
+    if len(args.names) != wanted:
+        raise MeasureError(f"campaign {args.action} takes {wanted} name(s)")
+    if args.action in ("enable", "disable"):
+        store.set_enabled(args.action == "enable")
+    elif args.action == "save":
+        store.save(json.loads(Path(args.names[0]).read_text(encoding="utf-8")))
+    elif args.action == "delete":
+        store.delete(args.names[0])
+    if args.action in ("list", "save", "delete", "enable", "disable"):
+        print(json.dumps({"enabled": store.switch, "error": store.error, "campaigns": list(store.campaigns.values())}, indent=2))
+    elif args.action == "runs":
+        print(json.dumps(store.summaries(), indent=2))
+    elif args.action in ("report", "compare"):
+        if args.action == "report":
+            document = store.load_run(args.names[0])
+            writers = reports.run_csv, reports.run_pdf
+        else:
+            document = campaigns.compare(store.load_run(args.names[0]), store.load_run(args.names[1]))
+            writers = reports.compare_csv, reports.compare_pdf
+        if args.out:
+            write_report(document, args.out, args.lang, *writers)
+        else:
+            print(json.dumps(document, indent=2))
+    else:
+        if device is not None:
+            tuner = device_tuner
+        elif args.synthetic:
+            tuner = synthetic_tuner(config.frequency_hz)
+        else:
+            raise MeasureError("say what to receive with: --rtl or --synthetic")
+        analyzer = Analyzer(config, tuner(config), tuner=tuner, store=store,
+                            calibrator=calibration.Calibration(store_of, config.calibration))
+        # Asked for by name on the command line: it runs whether the service switch is on or not.
+        campaign = store.get(args.names[0])
+        now = analyzer.clock()
+        analyzer.job = campaigns.Job(campaign, store.new_id(campaign["name"], now), now)
+        switch, store.switch = store.switch, False
+        while analyzer.job is not None:
+            analyzer._run_campaign()
+        store.switch = switch
+        if analyzer.campaign_error:
+            raise MeasureError(analyzer.campaign_error)
+        run = store.load_run(store.run_ids()[-1])
+        if args.out:
+            write_report(run, args.out, args.lang, reports.run_csv, reports.run_pdf)
+        print(json.dumps(run, indent=2))
+        return 0 if run["status"] == "done" else 1
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(prog="synwave_analyzer", description="Receive-only analyzer. Levels are relative until calibrated.")
     top.add_argument("--config", default=str(receiver.DEFAULT_PATH), help="receiver settings file")
@@ -187,6 +258,16 @@ def parser() -> argparse.ArgumentParser:
     profiles = commands.add_parser("calibration", help="list, switch, select and delete calibration profiles")
     profiles.add_argument("action", choices=("list", "enable", "disable", "select", "delete"))
     profiles.add_argument("name", nargs="?", help="profile, for delete and select (select without a name selects none)")
+    plan = commands.add_parser("campaign", help="measurement campaigns: routes of frequencies, reports, comparison")
+    plan.add_argument("action", choices=("list", "save", "delete", "enable", "disable", "runs", "run", "report", "compare"))
+    plan.add_argument("names", nargs="*", help="campaign (run, delete), file (save), run (report) or two runs (compare)")
+    plan.add_argument("--out", help="report to write (.csv or .pdf)")
+    plan.add_argument("--lang", choices=reports.LANGUAGES, default="en", help="language of a PDF")
+    plan_feed = plan.add_mutually_exclusive_group()
+    plan_feed.add_argument("--rtl", action="store_true", help="receive with an RTL-SDR")
+    plan_feed.add_argument("--synthetic", action="store_true", help="SYNTHETIC signal, marked as simulated")
+    for name in ("hackrf", "airspy", "soapy"):
+        plan_feed.add_argument(f"--{name}", action="store_true", help=f"receive with {name} (optional, reception only)")
     past = commands.add_parser("history", help="list the signals of a spectrum history")
     past.add_argument("directory")
     serve = commands.add_parser("serve", help="answer the results over HTTP")
@@ -222,6 +303,8 @@ def main(argv: list[str] | None = None) -> int:
         config = receiver.load(args.config, frequency_hz=frequency, block_seconds=seconds, device=device,
                                sample_rate_hz=rate)
         store = args.calibration or config.calibration_file or calibration.default_path()
+        if args.command == "campaign":
+            return campaign_command(args, config, device, store)
         if args.command == "calibration":
             calibrator = calibration.Calibration(store, config.calibration)
             if args.action in ("enable", "disable"):
@@ -307,7 +390,8 @@ def main(argv: list[str] | None = None) -> int:
 
             analyzer = Analyzer(config, read, tuner=tuner, sweeper=sweeper, scene=scene, live=maker,
                                 calibrator=calibration.Calibration(store, config.calibration),
-                                recording=bool(device is None and (args.file or config.replay_file)))
+                                recording=bool(device is None and (args.file or config.replay_file)),
+                                store=campaign_store(config))
             if args.history:
                 if args.history_seconds <= 0 or args.history_days < 0:
                     raise ConfigError("--history-seconds has to be positive and --history-days not negative")
@@ -326,10 +410,11 @@ def main(argv: list[str] | None = None) -> int:
             finally:
                 if analyzer.history is not None:
                     analyzer.history.flush()
+                analyzer.fm_monitor.flush()
                 stop.set()
                 analyzer.stop_live()
                 server.server_close()
-    except (MeasureError, ConfigError, OSError) as error:
+    except (MeasureError, ConfigError, OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     return 0
