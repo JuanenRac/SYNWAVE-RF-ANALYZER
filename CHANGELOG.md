@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.5] - All four DAB modes, live demodulation, transmitter identification and masks
+
 - `synwave-iq2eti`: transmission modes II, III and IV (`--mode`), besides mode I, with the FIC of four FIBs of mode III; tried on synthetic recordings only.
 - The modulator makes all four modes (`dab-synth --mode`); transmitter identification stays with mode I.
 - Live input to ETI: `dab-live`, from a SIMULATED multiplex at the pace of a receiver or from the stream of an RTL-SDR (reception only, never tried with a real device).
