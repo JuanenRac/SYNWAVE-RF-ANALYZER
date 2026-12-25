@@ -15,6 +15,26 @@
 | `bs412` | MPX power over the latest measured blocks, up to 60 s: `power_dbr`, `covered_s` and `complete`. A receiver leaves gaps between blocks |
 | `rds_deviation_hz` | Peak deviation of the 57 kHz subcarrier, noise of its band included; `null` without a group in the block |
 
+## Comparing with what is generated
+
+SYNWAVE-BROADCAST says what it generates under the names of `telemetry.mpx`, in the same units:
+
+| Name | Unit | Here | In the generator |
+|---|---|---|---|
+| `deviation_peak_hz` | Hz, peak | in the latest block (`peak_deviation_hz`) | since the last status |
+| `power_dbr` | dBr, ITU-R BS.412 | over the measured blocks of up to 60 s (`bs412`) | over up to 60 s |
+| `pilot_deviation_hz` | Hz, peak | correlation at 19 kHz | pilot loop |
+| `pilot_frequency_hz` | Hz | on the clock of the receiver | on the sample rate of the signal |
+| `rds_deviation_hz` | Hz, peak | 99.9 % of the envelope, noise of its band included | mean of the demodulated envelope |
+
+`telemetry.mpx.power_dbr` is the figure of the window, while `mpx_power_dbr` is that of one block. A received figure also carries what the transmitter
+and the receiver add; no tolerance between the two is declared.
+
+## Switching it off
+
+`fm_figures` (in the settings or `POST /api/v1/analyzer/options`, on as it comes) switches off the FM figures, the composite and RDS: `fm` is then
+`{"status": "off"}`.
+
 ## Distortion of the audio (`audio`)
 
 The mono audio (L+R, up to 15 kHz) is taken from the composite and de-emphasised (`audio_deemphasis_us`). A figure is only given while a **test tone** from 50 Hz to 7.5 kHz holds at least 90 % of the audio: `tone_hz`, `tone_deviation_hz`, `thd_percent`, `thd_db` (harmonics 2 to 10 that fit under 15 kHz) and `thd_n_percent`. With programme or silence the answer is `{"status": "no_tone"}`. The distortion of the receiver is part of the figure.

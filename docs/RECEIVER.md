@@ -41,7 +41,7 @@ The panels of the analyzer stay empty until the server is told where the analyze
 
 ## Switching parts of the report
 
-`POST /api/v1/analyzer/options` also takes `{"features": {"dab_tii": false}}` (`dab_tii`, `dab_constellation`, `dab_impulse_response`, `dab_mask`, `dab_mask_trace`, `fm_mask`). `GET /api/v1/analyzer` says what is set in `options`.
+`POST /api/v1/analyzer/options` also takes `{"features": {"dab_tii": false}}` (`dab_tii`, `dab_constellation`, `dab_impulse_response`, `dab_mask`, `dab_mask_trace`, `fm_figures`, `fm_mask`). `GET /api/v1/analyzer` says what is set in `options`.
 
 ## Signals, traces and long periods
 

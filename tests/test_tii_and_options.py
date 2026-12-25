@@ -110,6 +110,13 @@ class Switches(unittest.TestCase):
         for name in ("tii", "constellation", "impulse_response", "mask"):
             self.assertIsNone(report[name], name)
 
+    def test_the_fm_figures_can_be_switched_off(self):
+        analyzer = Analyzer(FM, lambda: Scene(FM.frequency_hz).block(FM))
+        self.assertTrue(analyzer.answer("/api/v1/analyzer")["options"]["features"]["fm_figures"])
+        analyzer.set_options({"features": {"fm_figures": False}})
+        self.assertTrue(analyzer.step())
+        self.assertEqual(analyzer.answer("/api/v1/analyzer/fm")["fm"], {"status": "off"})
+
     def test_a_fault_is_put_in_the_synthetic_signal_and_said(self):
         analyzer = self.analyzer()
         answer = analyzer.set_options({"simulation_fault": "no_tii"})

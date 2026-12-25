@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- The FM telemetry gives `mpx.power_dbr` over the window of ITU-R BS.412 (up to 60 s of measured blocks) instead of one block, so that it can be compared with what SYNWAVE-BROADCAST generates under the same names. Tried on synthetic samples only.
+- The FM figures of a report can be switched off (`fm_figures`, on as it comes).
+
 ## [0.0.6] - Calibration of level and frequency against a reference
 
 ### Documentation

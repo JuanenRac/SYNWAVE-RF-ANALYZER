@@ -8,9 +8,12 @@ import sys
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
 from synwave_analyzer.fm import MpxPowerWindow, analyse, demodulate, synthesize_fm  # noqa: E402
 from synwave_analyzer.measure import MeasureError  # noqa: E402
+from synwave_analyzer.rds import subcarrier_deviation  # noqa: E402
 
 RATE = 256000.0
 COUNT = 16385  # 16384 frequency values
@@ -21,6 +24,23 @@ def measured(**parts):
 
 
 class FmTest(unittest.TestCase):
+    def test_the_signal_of_the_generator_reads_as_the_generator_reads_it(self):
+        # The simulated multiplex of SYNWAVE-BROADCAST: 1 kHz at 30 kHz left, 400 Hz at 15 kHz right, a pilot of
+        # 6750 Hz and an RDS of 2000 Hz. Its own tests expect the same pilot, RDS and power under the same names.
+        rate, count = 256000.0, 128001
+        t = np.arange(count) / rate
+        left, right = 30000.0 * np.sin(2 * np.pi * 1000.0 * t), 15000.0 * np.sin(2 * np.pi * 400.0 * t)
+        audio = (left + right) / 2 + (left - right) / 2 * np.sin(2 * np.pi * 38000.0 * t)
+        samples = synthesize_fm(rate, count, pilot_hz=6750.0, rds_hz=2000.0, extra=audio.tolist())
+        m = analyse(samples, rate)
+        self.assertAlmostEqual(m.pilot_deviation_hz, 6750.0, delta=100.0)
+        self.assertAlmostEqual(m.pilot_frequency_hz, 19000.0, delta=0.2)
+        self.assertAlmostEqual(m.mpx_power_dbr, 1.14, delta=0.1)
+        self.assertGreater(m.peak_deviation_hz, 30000.0)
+        self.assertLess(m.peak_deviation_hz, 40000.0)
+        frequency = np.asarray(demodulate(samples, rate))
+        self.assertAlmostEqual(subcarrier_deviation((frequency - m.carrier_offset_hz).tolist(), rate), 2000.0, delta=200.0)
+
     def test_the_power_window_averages_powers_and_keeps_the_last_sixty_seconds(self):
         window = MpxPowerWindow()
         first = window.add(30.0, 3.0103)
