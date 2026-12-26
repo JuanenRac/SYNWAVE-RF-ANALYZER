@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Tecnología | C++20, Python 3.11+ |
 | Destino | Linux en el módulo de cómputo |
 | Licencia | GPL-3.0-or-later |
-| Pruebas | 196 (`ctest`, `unittest`) |
+| Pruebas | 245 (`ctest`, `unittest`) |
 
 ## 📡 Qué es
 
@@ -68,6 +68,8 @@ Un modelo de medida sobre muestras sintéticas, en Python y en C++ con los mismo
 Mide además la distorsión de un tono de prueba, la máscara de emisión FM de la FCC 47 CFR 73.317 y la potencia de los canales adyacentes, y tiene marcadores, nombres de banda, un barrido por HTTP y un histórico del espectro a largo plazo. La recepción con HackRF, Airspy o SoapySDR es opcional y nunca se ha probado con un aparato real. Identifica además los transmisores de una grabación DAB (TII) y admite fallos simulados en su señal sintética.
 
 Los niveles pueden pasar a ser absolutos con una calibración contra una referencia que usted aporta: un asistente (`calibrate`, o la API HTTP) mide la diferencia a dBm y el error de frecuencia del receptor y los guarda en perfiles por antena y atenuador. Viene desactivada; sin un perfil válido, los niveles siguen siendo relativos. Probada solo con capturas sintéticas. Véase `docs/CALIBRATION.md`. SYNWAVE-SERVER ofrece los mismos pasos en `/api/analyzer/calibration`; un perfil guardado por ahí abarca 5 MHz si no se indica otro margen.
+
+Hace campañas de medida, a mano o por horario, con un registro de cada pasada, informes en CSV y PDF (el PDF en ocho idiomas) y la comparación de dos pasadas. En FM mide el ancho de banda ocupado y la máscara espectral de ITU-R SM.1268 y guarda el historial de desviación y potencia MPX. Las campañas y estas cifras ITU vienen apagadas, solo se han probado con señales sintéticas y son una indicación, nunca una certificación.
 
 ## 📊 Estado del proyecto
 

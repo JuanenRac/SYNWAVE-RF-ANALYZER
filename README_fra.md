@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Technologies | C++20, Python 3.11+ |
 | Cible | Linux sur le module de calcul |
 | Licence | GPL-3.0-or-later |
-| Tests | 196 (`ctest`, `unittest`) |
+| Tests | 245 (`ctest`, `unittest`) |
 
 ## 📡 De quoi il s'agit
 
@@ -68,6 +68,8 @@ Un modèle de mesure sur des échantillons synthétiques, en Python et en C++ av
 Il mesure aussi la distorsion d'une tonalité d'essai, le gabarit d'émission FM de la FCC 47 CFR 73.317 et la puissance des canaux adjacents, et propose des marqueurs, des noms de bande, un balayage par HTTP et un historique du spectre sur de longues durées. La réception avec HackRF, Airspy ou SoapySDR est facultative et n'a jamais été essayée avec un appareil réel. Il identifie aussi les émetteurs d'un enregistrement DAB (TII) et accepte des défauts simulés sur son signal synthétique.
 
 Les niveaux peuvent devenir absolus grâce à un étalonnage d'après une référence que vous fournissez : un assistant (`calibrate`, ou l'API HTTP) mesure l'écart vers les dBm et l'erreur de fréquence du récepteur et les conserve dans des profils par antenne et atténuateur. Il est désactivé d'origine ; sans profil valable, les niveaux restent relatifs. Essayé seulement sur des captures synthétiques. Voir `docs/CALIBRATION.md`. SYNWAVE-SERVER propose les mêmes étapes à `/api/analyzer/calibration` ; un profil enregistré par là couvre 5 MHz si aucune autre étendue n'est indiquée.
+
+Il mène des campagnes de mesure, à la main ou selon un horaire, avec un enregistrement de chaque passage, des rapports en CSV et PDF (le PDF en huit langues) et la comparaison de deux passages. En FM il mesure la bande occupée et le gabarit spectral d'ITU-R SM.1268 et garde l'historique de l'excursion et de la puissance MPX. Les campagnes et ces valeurs ITU sont désactivées d'origine, n'ont été essayées que sur des signaux synthétiques et sont une indication, jamais une certification.
 
 ## 📊 État du projet
 
