@@ -45,7 +45,7 @@ GPL-3.0-or-later - see LICENSE
 | Stack | C++20, Python 3.11+ |
 | Target | Linux on the compute module |
 | License | GPL-3.0-or-later |
-| Tests | 196 (`ctest`, `unittest`) |
+| Tests | 245 (`ctest`, `unittest`) |
 
 ## 📡 What it is
 
@@ -68,6 +68,8 @@ A measurement model on synthetic samples, in Python and in C++ with the same ste
 It also measures the distortion of a test tone, the FM emission mask of FCC 47 CFR 73.317 and the power of the adjacent channels, and has markers, band names, a sweep over HTTP and a spectrum history over long periods. Reception with HackRF, Airspy or SoapySDR is optional and has never been tried with a real device. It also identifies the transmitters of a DAB recording (TII) and takes simulated faults on its synthetic signal.
 
 Levels can be made absolute with a calibration against a reference that you provide: an assistant (`calibrate`, or the HTTP API) measures the offset to dBm and the frequency error of the receiver and keeps them in profiles for each antenna and attenuator. It is off as it comes; without a profile that holds, levels stay relative. Tried on synthetic captures only. See `docs/CALIBRATION.md`. SYNWAVE-SERVER offers the same steps at `/api/analyzer/calibration`; a profile saved through it spans 5 MHz unless another span is given.
+
+It runs measurement campaigns, by hand or on a schedule, with a record of each run, reports in CSV and PDF (the PDF in eight languages) and the comparison of two runs. For FM it measures the occupied bandwidth and the spectrum mask of ITU-R SM.1268 and keeps the history of deviation and MPX power. Campaigns and these ITU figures are off as they come, have been tried on synthetic signals only and are an indication, never a certification.
 
 ## 📊 Project status
 
