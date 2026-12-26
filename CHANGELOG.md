@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- The DAB modulator of this package is compared sample by sample with the reference DAB modulator of SYNWAVE, that of SYNWAVE-RF, in the four transmission modes, with oversampling, the symbol window, a loop and the TII of two transmitters (`tests/test_modulator_reference.py`, skipped unless `SYNWAVE_DABMOD` names the program).
 - README files and architecture page (eight languages) brought up to date with what is merged.
 - Measurement campaigns (`campaigns.py`): a route of frequencies or a range, by hand or on a schedule (every so many minutes, or daily at UTC times), one record for each run, reports in CSV and PDF (PDF in eight languages) and the comparison of two runs; command `campaign` and `/api/v1/analyzer/campaigns`. Off as it comes. Tried on synthetic signals only. See `docs/CAMPAIGNS.md`.
 - FM occupancy (99 % bandwidth, ITU-R SM.443) and the spectrum mask of ITU-R SM.1268 Annex 1 (`fm_itu`), and the history of deviation and MPX power with the statistics of its Annex 2 (`fm_history`, `GET /api/v1/analyzer/fm/history`). Both off as they come; an indication, never a certification. Tried on synthetic signals only.

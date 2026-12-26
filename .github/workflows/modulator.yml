@@ -1,0 +1,59 @@
+# =============================================================================
+# SYNWAVE - DAB modulator against the reference modulator
+# Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+# GPL-3.0-or-later - see LICENSE
+# =============================================================================
+# Belongs to this repository alone; ci.yml is written by SYNWAVE-DOCS.
+
+name: DAB modulator reference
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/modulator.yml"
+      - "python/synwave_analyzer/dab/**"
+      - "tests/test_modulator_reference.py"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/modulator.yml"
+      - "python/synwave_analyzer/dab/**"
+      - "tests/test_modulator_reference.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  compare:
+    name: Sample by sample
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the reference modulator of SYNWAVE-RF
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: JuanenRac/SYNWAVE-RF
+          ref: 8766b177398877dea2a9a7fe246b71ce66ce7f85
+          path: build/rf
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Install the Python packages
+        run: python -m pip install "numpy>=1.26"
+      - name: Build the reference modulator
+        run: |
+          cmake -S build/rf -B build/rf-build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/rf-build --target synwave-dabmod
+      - name: Compare
+        run: SYNWAVE_DABMOD="$PWD/build/rf-build/synwave-dabmod" python -m unittest -v tests.test_modulator_reference
